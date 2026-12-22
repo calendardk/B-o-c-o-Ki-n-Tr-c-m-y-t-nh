@@ -1,0 +1,28 @@
+# Tệp sinh ra khi biên dịch LaTeX
+*.aux
+*.log
+*.out
+*.toc
+*.lof
+*.lot
+*.lol
+*.bbl
+*.bcf
+*.blg
+*.run.xml
+*.fls
+*.fdb_latexmk
+*.synctex*
+*.xdv
+*.dvi
+/main.pdf
+/output/
+/tmp/
+
+# Tệp cục bộ của trình soạn thảo và hệ điều hành
+*.bak
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,51 @@
+% !TeX root = ../main.tex
+% Định dạng dùng chung cho cả báo cáo.
+\usepackage[fontsize=13pt]{scrextend}
+\usepackage[left=2cm,right=1.5cm,top=2cm,bottom=2cm]{geometry}
+\usepackage[utf8]{vietnam}
+\usepackage{times}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb,mathtools,bm}
+\usepackage{array,longtable,booktabs,tabularx,multirow}
+\usepackage[table]{xcolor}
+\usepackage{float,enumitem}
+\usepackage{tikz}
+\usetikzlibrary{calc,arrows.meta,positioning}
+\usepackage{titlesec,fancyhdr,setspace}
+\usepackage{caption,subcaption}
+\usepackage{listings}
+\usepackage[unicode,hidelinks]{hyperref}
+
+\setlength{\parindent}{2em}
+\setlength{\parskip}{3pt}
+\onehalfspacing
+\setlist[itemize]{leftmargin=*,itemsep=4pt,parsep=2pt}
+\setlist[enumerate]{leftmargin=*,itemsep=4pt,parsep=2pt}
+\setcounter{tocdepth}{1}
+\renewcommand{\contentsname}{Mục lục}
+\renewcommand{\chaptername}{Chương}
+\renewcommand{\figurename}{Hình}
+\renewcommand{\tablename}{Bảng}
+\renewcommand{\lstlistingname}{Đoạn mã}
+
+\titleformat{\chapter}[hang]
+  {\normalfont\bfseries\fontsize{17pt}{21pt}\selectfont}
+  {\chaptername\ \thechapter.}{0.8em}{}
+\titlespacing*{\chapter}{0pt}{0pt}{14pt}
+\titleformat{\section}
+  {\normalfont\bfseries\fontsize{14.5pt}{17pt}\selectfont}
+  {\thesection}{0.8em}{}
+\titleformat{\subsection}
+  {\normalfont\bfseries\fontsize{13.5pt}{16pt}\selectfont}
+  {\thesubsection}{0.8em}{}
+
+% Các trang đầu chương và mục lục dùng kiểu plain mặc định.
+\pagestyle{fancy}
+\fancyhf{}
+\fancyfoot[R]{\thepage}
+\renewcommand{\headrulewidth}{0pt}
+\renewcommand{\footrulewidth}{0pt}
+
+\lstset{language=Verilog,basicstyle=\small\ttfamily,
+        breaklines=true,columns=fullflexible,keepspaces=true,
+        showstringspaces=false,frame=single}

@@ -1,0 +1,26 @@
+% !TeX program = pdflatex
+% Biên dịch tệp này hai lần để cập nhật mục lục.
+\RequirePackage{fix-cm}
+\documentclass[12pt,a4paper]{report}
+\input{config/format}
+\input{config/info}
+
+\begin{document}
+\hypersetup{pageanchor=false}
+\input{section/cover}
+\hypersetup{pageanchor=true}
+\input{section/preface}
+\begingroup
+  \setstretch{1.08}
+  \tableofcontents
+  \clearpage
+\endgroup
+
+% Mỗi thành viên chỉ cần sửa tệp chương của mình.
+\input{section/chapter1}
+\input{section/chapter2}
+\input{section/chapter3}
+\input{section/chapter4}
+\input{section/chapter5}
+
+\end{document}

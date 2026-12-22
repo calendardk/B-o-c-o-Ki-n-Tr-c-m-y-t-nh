@@ -1,0 +1,36 @@
+% !TeX root = ../main.tex
+\chapter*{Lời nói đầu}
+\addcontentsline{toc}{chapter}{Lời nói đầu}
+
+Khi một chương trình truy cập nhiều lần vào cùng một vùng nhớ, bộ xử lý có thể
+giảm thời gian chờ bằng cách giữ những dữ liệu thường dùng trong bộ nhớ đệm
+(cache). Tuy nhiên, việc lưu dữ liệu ở nhiều cấp đặt ra một vấn đề khi ghi.
+Với chính sách ghi trả (\textit{write-back}), giá trị mới nhất có thể nằm ở
+cache L1 trong khi bộ nhớ chính vẫn lưu giá trị cũ. Nếu L1 phải thay thế
+khối chứa giá trị vừa ghi, hệ thống sẽ chuyển dữ liệu đó đi đâu để bộ xử lý
+có thể đọc lại chính xác?
+
+Để tìm hiểu cách các cấp bộ nhớ phối hợp trong tình huống này, nhóm chúng em
+lựa chọn đề tài \textbf{\TenDeTai} trong khuôn khổ học phần Kiến trúc máy tính.
+Nhóm sử dụng ngôn ngữ mô tả phần cứng Verilog để xây dựng các mô-đun cache L1,
+cache L2 và bộ nhớ chính. Trong mô hình này, bộ xử lý đọc hoặc ghi từng byte,
+còn các cấp bộ nhớ trao đổi dữ liệu theo từng khối bốn byte.
+
+Trong tám kịch bản kiểm thử, nhóm đặc biệt chú ý đến trường hợp một khối
+dữ liệu đã sửa lần lượt bị thay thế ở cả L1 và L2. Nhóm mô phỏng thao tác
+ghi một byte, thực hiện các truy cập khiến khối chứa byte đó bị thay thế,
+rồi đọc lại địa chỉ ban đầu. Bằng cách theo dõi dạng sóng tín hiệu và đối
+chiếu giá trị đọc được với mô hình tham chiếu, nhóm có thể kiểm tra từng
+lần ghi trả từ L1 xuống L2 và từ L2 về bộ nhớ chính.
+
+Báo cáo gồm năm chương. Hai chương đầu giới thiệu bài toán và cơ sở lý thuyết
+về bộ nhớ đệm. Chương~3 mô tả kiến trúc hệ thống. Chương~4 trình bày thiết kế
+các mô-đun bằng Verilog. Chương~5 phân tích kết quả mô phỏng và kiểm thử.
+
+Nhóm chúng em xin chân thành cảm ơn thầy \GiangVien{} đã hướng dẫn nhóm
+thực hiện đề tài. Chúng em mong nhận được những góp ý của thầy và các bạn
+để hoàn thiện thiết kế và báo cáo.
+
+\begin{flushright}
+  \textbf{\TenNhom}
+\end{flushright}
