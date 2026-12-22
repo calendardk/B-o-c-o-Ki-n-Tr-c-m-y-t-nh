@@ -1,3 +1,421 @@
 % !TeX root = ../main.tex
 \chapter{Phạm vi và kiến trúc hệ thống}
 \label{ch3}
+
+% Màu riêng cho các hình của chương 3
+\definecolor{chIIIred}{RGB}{166,25,46}
+\definecolor{chIIIgray}{RGB}{90,90,90}
+\definecolor{chIIIlight}{RGB}{238,238,238}
+
+Chương~2 đã trình bày các khái niệm chung về bộ nhớ cache như ánh xạ kết hợp theo tập, cách tách địa chỉ thành tag, index, offset, chính sách ghi trả và thuật toán thay thế LRU. Chương này áp dụng các khái niệm đó vào hệ thống cụ thể của nhóm. Nội dung lần lượt xác định phạm vi của đề tài, đặc tả từng cấp bộ nhớ, cách hệ thống được tham số hóa, cách một địa chỉ được phân tích tại mỗi cấp, sơ đồ kết nối các module và cấu trúc lưu trữ của một dòng cache.
+
+% =====================================================================
+\section{Phạm vi thiết kế}
+\label{sec:ch3-pham-vi}
+
+\subsection{Nội dung nằm trong phạm vi}
+
+Hệ thống được xây dựng gồm một bộ xử lý giả lập, hai cấp cache L1, L2 và một bộ nhớ chính, trong đó:
+
+\begin{itemize}
+  \item \textbf{Bộ xử lý giả lập} là testbench, không phải một CPU thực. Testbench phát các yêu cầu đọc và ghi \emph{từng byte} theo một kịch bản định sẵn. Cách làm này giúp nhóm kiểm soát chính xác địa chỉ được truy cập, từ đó chủ động tạo ra các tình huống trúng (hit), trượt (miss), thay thế khối và ghi trả khối đã bị sửa (dirty).
+  \item \textbf{Phần cứng được mô tả} gồm cache L1, cache L2 và bộ nhớ chính, viết bằng Verilog ở mức truyền thanh ghi (RTL). Các khối này được ghép lại trong module top \texttt{cache\_hierarchy}.
+  \item \textbf{Công cụ}: hệ thống được biên dịch và mô phỏng bằng Icarus Verilog; dạng sóng được quan sát bằng GTKWave.
+\end{itemize}
+
+\subsection{Nội dung nằm ngoài phạm vi}
+
+Để tập trung vào hoạt động của hệ thống cache hai cấp, đề tài không xét các nội dung sau:
+
+\begin{itemize}
+  \item \textbf{Hệ nhiều lõi và giao thức nhất quán cache.} Hệ thống chỉ có một bộ xử lý, nên không có hai cache ngang hàng cùng giữ bản sao của một khối và không phát sinh vấn đề nhất quán.
+  \item \textbf{CPU thực có pipeline và tập lệnh.} Bộ xử lý giả lập chỉ gửi một yêu cầu tại một thời điểm.
+  \item \textbf{Độ trễ thực tế của SRAM và DRAM.} Mô hình không mô phỏng thời gian truy cập thật, vì vậy kết quả mô phỏng dùng để kiểm tra \emph{tính đúng về chức năng}, không dùng để đánh giá hiệu năng.
+  \item \textbf{Tổng hợp phần cứng} lên FPGA hoặc ASIC.
+\end{itemize}
+
+\subsection{Các giả định của mô hình}
+
+\begin{enumerate}
+  \item \textbf{Mỗi cấp xử lý một yêu cầu tại một thời điểm.} Tín hiệu sẵn sàng của mỗi cache chỉ bằng 1 khi bộ điều khiển đang ở trạng thái \texttt{IDLE}. Khi đang xử lý một yêu cầu, cache không nhận thêm yêu cầu mới.
+  \item \textbf{Nội dung ban đầu của bộ nhớ chính có quy luật:} byte tại địa chỉ $a$ có giá trị bằng $a$; ví dụ ô nhớ \texttt{0x44} chứa giá trị \texttt{0x44}. Nhờ vậy, chỉ cần nhìn dữ liệu đọc ra là biết nó đến từ địa chỉ nào, giúp phát hiện ngay các lỗi chọn sai byte hoặc sai khối.
+  \item \textbf{Bộ nhớ chính có độ trễ cố định:} sau khi nhận yêu cầu, bộ nhớ bận một chu kỳ rồi mới phát phản hồi.
+\end{enumerate}
+
+% =====================================================================
+\section{Đặc tả các cấp bộ nhớ}
+\label{sec:ch3-dac-ta}
+
+Bảng~\ref{tab:ch3-dac-ta} tóm tắt thông số của ba cấp bộ nhớ trong hệ thống.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Đặc tả cache L1, cache L2 và bộ nhớ chính}
+  \label{tab:ch3-dac-ta}
+  \small
+  \begin{tabular}{l c c c}
+    \toprule
+    \textbf{Thông số} & \textbf{Cache L1} & \textbf{Cache L2} & \textbf{Bộ nhớ chính} \\
+    \midrule
+    Tổ chức               & 2-way set associative & 2-way set associative & Mảng khối \\
+    Số tập                & 8                     & 16                    & -- \\
+    Số dòng / số khối     & 16                    & 32                    & 64 \\
+    Kích thước khối       & 4 byte                & 4 byte                & 4 byte \\
+    Dung lượng dữ liệu    & $8 \times 2 \times 4 = 64$ byte & $16 \times 2 \times 4 = 128$ byte & $64 \times 4 = 256$ byte \\
+    Số bit tag            & 3                     & 2                     & -- \\
+    Đơn vị nhận yêu cầu   & 1 byte (từ CPU)       & 1 khối (từ L1)        & 1 khối (từ L2) \\
+    Chính sách ghi        & Write-back, write-allocate & Write-back       & -- \\
+    Thay thế              & \multicolumn{2}{c}{Ưu tiên way trống, sau đó LRU 1 bit/tập} & -- \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Tổ chức và dung lượng}
+
+Cả hai cache đều được tổ chức theo kiểu \textbf{kết hợp theo tập hai đường} (2-way set associative): mỗi tập có hai vị trí, nên hai khối cùng ánh xạ vào một tập vẫn có thể cùng tồn tại trong cache. Cache L1 có 8 tập, tương ứng 16 dòng; cache L2 có 16 tập, tương ứng 32 dòng. Bộ nhớ chính được mô hình hóa đơn giản là một mảng gồm 64 khối.
+
+Cả ba cấp dùng \textbf{chung kích thước khối 4 byte}, vì các cấp trao đổi dữ liệu với nhau theo đơn vị nguyên khối. Nếu kích thước khối giữa các cấp khác nhau, mỗi yêu cầu sẽ phải tách hoặc ghép nhiều khối, làm bộ điều khiển phức tạp hơn đáng kể. Dung lượng dữ liệu của mỗi cache được tính theo công thức
+\[
+  \text{Dung lượng} = \text{số tập} \times \text{số đường} \times \text{số byte mỗi khối},
+\]
+cho kết quả 64 byte đối với L1 và 128 byte đối với L2. Bộ nhớ chính có 256 byte, đúng bằng toàn bộ không gian địa chỉ 8 bit.
+
+Cache L2 có dung lượng gấp đôi L1. Điều này có ý nghĩa quan trọng: một khối bị L1 loại ra vẫn có khả năng còn nằm trong L2, nên lần truy cập sau chỉ cần lấy lại từ L2 thay vì phải xuống bộ nhớ chính.
+
+\subsection{Chính sách ghi và thay thế}
+
+Cả hai cache dùng chính sách \textbf{ghi trả} (write-back): khi ghi, dữ liệu chỉ được cập nhật trong cache và bit dirty của dòng được đặt lên 1; cấp dưới chỉ được cập nhật khi khối đó bị loại khỏi cache.
+
+Cache L1 dùng thêm chính sách \textbf{cấp phát khi ghi} (write-allocate): khi CPU ghi vào một địa chỉ chưa có trong cache, L1 phải nạp cả khối từ cấp dưới về trước rồi mới ghi. Lý do là CPU chỉ ghi một byte, trong khi một dòng cache chứa bốn byte; ba byte còn lại phải được lấy từ cấp dưới để dòng cache có nội dung đúng.
+
+Ngược lại, khi L1 ghi trả một khối xuống, nó gửi \textbf{nguyên khối 4 byte}. Do đó L2 có đủ dữ liệu để cấp phát dòng mới ngay mà \textbf{không cần đọc bộ nhớ chính}.
+
+Khi cần chọn dòng để thay thế, cả hai cache ưu tiên đường còn trống trong tập. Nếu cả hai đường đều đã có dữ liệu, cache dùng \textbf{một bit LRU cho mỗi tập} để chọn đường lâu chưa được dùng nhất. Với tập chỉ có hai đường, một bit là đủ để thể hiện chính xác thứ tự LRU.
+
+\subsection{Lý do chọn kích thước cache nhỏ}
+
+Kích thước cache trong đề tài nhỏ hơn rất nhiều so với cache thực tế (cache L1 thực thường có dung lượng vài chục KB). Đây là lựa chọn có chủ đích: với cache nhỏ, chỉ cần vài địa chỉ là đã gây xung đột trong một tập, nhờ đó dễ dàng tạo ra và quan sát các tình huống thay thế và ghi trả trong mô phỏng. Vì hệ thống được tham số hóa (mục~\ref{sec:ch3-tham-so}), muốn mô phỏng cache lớn hơn chỉ cần thay đổi tham số.
+
+% =====================================================================
+\section{Tham số hóa hệ thống}
+\label{sec:ch3-tham-so}
+
+Các con số ở mục~\ref{sec:ch3-dac-ta} không được viết cố định trong mã nguồn mà được khai báo thành tham số tại module top \texttt{cache\_hierarchy}, như trong đoạn mã~\ref{lst:ch3-tham-so}.
+
+\begin{lstlisting}[caption={Khai báo tham số tại module top \texttt{cache\_hierarchy}},label={lst:ch3-tham-so}]
+module cache_hierarchy #(
+    parameter ADDR_WIDTH  = 8,
+    parameter DATA_WIDTH  = 8,
+    parameter BLOCK_BYTES = 4,
+
+    parameter L1_NUM_SETS = 8,
+    parameter L2_NUM_SETS = 16
+)( ... );
+\end{lstlisting}
+
+Năm tham số này là toàn bộ cấu hình của hệ thống: độ rộng địa chỉ 8 bit, độ rộng dữ liệu 8 bit (một byte), kích thước khối 4 byte, số tập của L1 là 8 và số tập của L2 là 16. Các tham số chỉ được khai báo \textbf{một lần} tại module top, sau đó được truyền xuống ba module con \texttt{l1\_cache}, \texttt{l2\_cache} và \texttt{main\_memory} thông qua cú pháp \texttt{\#(...)} khi tạo thể hiện module.
+
+Từ các tham số này, mỗi module tự tính các đại lượng còn lại bằng hàm \texttt{\$clog2} (logarit cơ số 2, làm tròn lên). Kết quả được trình bày trong bảng~\ref{tab:ch3-dai-luong}.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Các đại lượng được suy ra từ tham số}
+  \label{tab:ch3-dai-luong}
+  \begin{tabular}{l c c l}
+    \toprule
+    \textbf{Đại lượng} & \textbf{Công thức} & \textbf{Giá trị} & \textbf{Ý nghĩa} \\
+    \midrule
+    Số bit offset        & $\log_2 4$      & 2 bit  & Chọn 1 trong 4 byte của khối \\
+    Số bit địa chỉ khối  & $8 - 2$         & 6 bit  & Đánh số 64 khối \\
+    Độ rộng một khối     & $8 \times 4$    & 32 bit & Dữ liệu truyền giữa các cấp \\
+    Số bit index của L1  & $\log_2 8$      & 3 bit  & Chọn 1 trong 8 tập \\
+    Số bit index của L2  & $\log_2 16$     & 4 bit  & Chọn 1 trong 16 tập \\
+    Số bit tag của L1    & $6 - 3$         & 3 bit  & Phân biệt khối trong cùng tập \\
+    Số bit tag của L2    & $6 - 4$         & 2 bit  & Phân biệt khối trong cùng tập \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Cách tổ chức này mang lại hai lợi ích. Thứ nhất, muốn thay đổi cấu hình, chẳng hạn khối 8 byte hoặc L1 có 16 tập, chỉ cần sửa tham số tại module top mà không phải sửa logic bên trong các cache. Thứ hai, vì tham số chỉ được khai báo ở một nơi, các module không thể hiểu khác nhau về cùng một thông số, ví dụ L1 dùng khối 4 byte trong khi L2 dùng khối 8 byte.
+
+Cần lưu ý rằng số đường của mỗi tập không phải là tham số của module top. Giá trị này được cố định bằng hằng số \texttt{NUM\_WAYS = 2} bên trong \texttt{l1\_cache} và \texttt{l2\_cache}, vì logic so sánh tag và thuật toán LRU một bit được viết riêng cho trường hợp hai đường.
+
+% =====================================================================
+\section{Phân tích cấu trúc địa chỉ}
+\label{sec:ch3-dia-chi}
+
+Mỗi địa chỉ byte 8 bit được tách thành ba trường: tag, index và offset. Hình~\ref{fig:ch3-dia-chi} minh họa cách tách tại hai cấp cache.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[
+      f/.style={draw, minimum height=0.75cm, align=center, font=\small},
+      bn/.style={font=\footnotesize, text=chIIIgray}]
+    % L1: Tag 3 | Index 3 | Offset 2  (1 cm mỗi bit)
+    \node[anchor=east, font=\small\bfseries] at (-0.2,0) {L1};
+    \node[f, minimum width=3cm, fill=chIIIred!25,  anchor=west] at (0,0) {Tag (3 bit)};
+    \node[f, minimum width=3cm, fill=chIIIgray!25, anchor=west] at (3,0) {Index (3 bit)};
+    \node[f, minimum width=2cm, fill=chIIIlight,   anchor=west] at (6,0) {Offset (2 bit)};
+    \foreach \b [count=\k from 0] in {7,6,5,4,3,2,1,0} {
+      \node[bn] at (0.5+\k, 0.62) {\b};
+    }
+    % L2: Tag 2 | Index 4 | Offset 2
+    \node[anchor=east, font=\small\bfseries] at (-0.2,-1.4) {L2};
+    \node[f, minimum width=2cm, fill=chIIIred!25,  anchor=west] at (0,-1.4) {Tag (2 bit)};
+    \node[f, minimum width=4cm, fill=chIIIgray!25, anchor=west] at (2,-1.4) {Index (4 bit)};
+    \node[f, minimum width=2cm, fill=chIIIlight,   anchor=west] at (6,-1.4) {Offset (2 bit)};
+    % Địa chỉ khối
+    \draw[thick, chIIIred, |-|] (0,-2.1) -- (6,-2.1);
+    \node[font=\footnotesize, text=chIIIred] at (3,-2.45)
+      {Địa chỉ khối 6 bit = \texttt{addr[7:2]}, được gửi từ L1 xuống L2};
+  \end{tikzpicture}
+  \caption{Cách tách địa chỉ 8 bit tại cache L1 và cache L2}
+  \label{fig:ch3-dia-chi}
+\end{figure}
+
+\textbf{Offset} gồm hai bit thấp nhất, dùng để chọn một trong bốn byte của khối. Trường này giống nhau ở cả hai cấp vì kích thước khối bằng nhau. \textbf{Index} chọn tập trong cache: L1 có 8 tập nên cần 3 bit, L2 có 16 tập nên cần 4 bit. \textbf{Tag} là phần còn lại, được lưu cùng dòng cache để xác định khối nào đang nằm trong tập. Như vậy địa chỉ được tách theo dạng 3--3--2 tại L1 và 2--4--2 tại L2; ranh giới giữa tag và index của L2 dịch sang trái một bit so với L1.
+
+Số bit tag phản ánh số khối cùng cạnh tranh một tập. Bộ nhớ có 64 khối; ở L1, 64 khối chia cho 8 tập nên mỗi tập có 8 khối có thể ánh xạ vào, cần $\log_2 8 = 3$ bit để phân biệt. Ở L2, mỗi tập chỉ có $64 / 16 = 4$ khối có thể ánh xạ vào, nên chỉ cần 2 bit tag.
+
+\textbf{Ví dụ.} Xét địa chỉ \texttt{0x44}, có dạng nhị phân \texttt{0100\,0100}. Hai bit thấp \texttt{00} là offset 0. Tại L1, ba bit tiếp theo \texttt{001} cho tập 1 và ba bit cao \texttt{010} cho tag 2. Tại L2, bốn bit \texttt{0001} cho tập 1 và hai bit cao \texttt{01} cho tag 1. Sáu bit cao \texttt{010001} là địa chỉ khối, tức khối số 17. Bảng~\ref{tab:ch3-vi-du-dia-chi} trình bày thêm một số địa chỉ được dùng trong kịch bản kiểm thử.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Ví dụ phân tích một số địa chỉ}
+  \label{tab:ch3-vi-du-dia-chi}
+  \begin{tabular}{c c c c c}
+    \toprule
+    \textbf{Địa chỉ} & \textbf{Nhị phân} & \textbf{Khối} & \textbf{L1: tag / tập / offset} & \textbf{L2: tag / tập} \\
+    \midrule
+    \texttt{0x01} & \texttt{0000\,0001} & 0  & 0 / 0 / 1 & 0 / 0 \\
+    \texttt{0x44} & \texttt{0100\,0100} & 17 & 2 / 1 / 0 & 1 / 1 \\
+    \texttt{0x80} & \texttt{1000\,0000} & 32 & 4 / 0 / 0 & 2 / 0 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Giữa L1 và L2 cũng như giữa L2 và bộ nhớ chính, các cấp chỉ trao đổi \textbf{địa chỉ khối 6 bit} (\texttt{addr[7:2]}), không kèm offset. Do các cấp luôn trao đổi nguyên khối, cấp dưới không cần biết CPU đang cần byte nào trong khối. L2 nhận 6 bit này và tự tách thành tag 2 bit và index 4 bit theo cấu hình của mình.
+
+Vì kích thước khối và số tập đều là lũy thừa của 2, việc tách địa chỉ không cần mạch chia hay mạch lấy dư: phép chia cho 4 tương ứng với bỏ hai bit thấp, phép lấy dư cho số tập tương ứng với giữ lại các bit thấp. Trong phần cứng, việc tách địa chỉ chỉ là chọn các nhóm dây tín hiệu.
+
+% =====================================================================
+\section{Ánh xạ khối vào tập}
+\label{sec:ch3-anh-xa}
+
+Từ cách tách địa chỉ ở mục~\ref{sec:ch3-dia-chi}, khối số $b$ (bằng địa chỉ byte chia cho 4) được ánh xạ theo quy tắc:
+\[
+  \text{tập L1} = b \bmod 8, \qquad \text{tập L2} = b \bmod 16 .
+\]
+Bảng~\ref{tab:ch3-anh-xa} liệt kê vị trí của các khối được dùng trong các kịch bản kiểm thử ở chương~5.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Ánh xạ các khối dùng trong kiểm thử vào tập của L1 và L2}
+  \label{tab:ch3-anh-xa}
+  \begin{tabular}{c c c c l}
+    \toprule
+    \textbf{Khối} & \textbf{Địa chỉ byte} & \textbf{Tập L1} & \textbf{Tập L2} & \textbf{Kịch bản sử dụng} \\
+    \midrule
+    0  & \texttt{0x00 -- 0x03} & \textcolor{chIIIred}{\textbf{0}} & \textcolor{chIIIred}{\textbf{0}} & TC01 -- TC04, TC08 \\
+    8  & \texttt{0x20 -- 0x23} & \textcolor{chIIIred}{\textbf{0}} & 8 & TC04, TC08 \\
+    16 & \texttt{0x40 -- 0x43} & \textcolor{chIIIred}{\textbf{0}} & \textcolor{chIIIred}{\textbf{0}} & TC04, TC08 \\
+    32 & \texttt{0x80 -- 0x83} & \textcolor{chIIIred}{\textbf{0}} & \textcolor{chIIIred}{\textbf{0}} & TC08 \\
+    \midrule
+    1  & \texttt{0x04 -- 0x07} & 1 & 1 & TC05, TC07 \\
+    9  & \texttt{0x24 -- 0x27} & 1 & 9 & TC07 \\
+    17 & \texttt{0x44 -- 0x47} & 1 & 1 & TC07 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Các khối 0, 8, 16 và 32 đều chia hết cho 8 nên cùng ánh xạ vào tập 0 của L1. Vì mỗi tập chỉ có hai đường, khi khối thứ ba được nạp vào, L1 buộc phải loại một khối ra. Kịch bản TC04 dựa vào tính chất này để tạo ra tình huống thay thế tại L1: sau khi khối 0 đã bị ghi (dirty), việc đọc lần lượt khối 8 và khối 16 khiến khối 0 bị loại và được ghi trả xuống L2.
+
+Tương tự, các khối 0, 16 và 32 chia hết cho 16 nên cùng ánh xạ vào tập 0 của L2. Kịch bản TC08 dựa vào tính chất này để buộc L2 thay thế và ghi trả khối 0 xuống bộ nhớ chính, sau đó đọc lại khối 0 để chứng minh dữ liệu đã sửa không bị mất. Nhóm khối 1, 9 và 17 cùng ánh xạ vào tập 1 của L1 và được dùng trong kịch bản TC07 để kiểm tra việc L1 ghi trả khối dirty.
+
+Bảng~\ref{tab:ch3-anh-xa} cũng cho thấy lợi ích của việc L2 có nhiều tập hơn L1: khối 0 và khối 8 xung đột tại L1 vì cùng nằm ở tập 0, nhưng tại L2 chúng nằm ở hai tập khác nhau (tập 0 và tập 8). Vì vậy, khi L1 phải loại khối 0, khối này vẫn còn trong L2; lần truy cập tiếp theo tới khối 0 trượt ở L1 nhưng trúng ở L2, không cần truy cập bộ nhớ chính.
+
+% =====================================================================
+\section{Kiến trúc tổng thể}
+\label{sec:ch3-kien-truc}
+
+\subsection{Sơ đồ kết nối}
+
+Hình~\ref{fig:ch3-kien-truc} trình bày sơ đồ kiến trúc tổng thể của hệ thống. Khung nét đứt biểu diễn module top \texttt{cache\_hierarchy}, bên trong gồm ba thể hiện module: \texttt{u\_l1\_cache}, \texttt{u\_l2\_cache} và \texttt{u\_main\_memory}. Bộ xử lý giả lập nằm bên ngoài khung vì nó thuộc testbench, không thuộc phần thiết kế.
+
+\begin{figure}[htbp]
+  \centering
+  \resizebox{\linewidth}{!}{%
+  \begin{tikzpicture}[
+      box/.style={draw, rounded corners, fill=chIIIred!12, align=center,
+                  font=\small, minimum width=3.2cm, minimum height=1.5cm},
+      arr/.style={-{Stealth[length=2.2mm]}, thick},
+      sig/.style={font=\small, align=center}]
+    % Khung module top
+    \draw[dashed, thick, chIIIred, rounded corners] (4.65,-2.0) rectangle (21.2,2.4);
+    \node[font=\small\bfseries, text=chIIIred, anchor=north east] at (21.1,2.35)
+         {cache\_hierarchy (module top)};
+
+    \node[box, fill=chIIIlight] (cpu) at (0,0)  {CPU giả lập\\(testbench)};
+    \node[box] (l1)  at (6.4,0)  {\texttt{u\_l1\_cache}\\8 tập $\times$ 2 đường};
+    \node[box] (l2)  at (12.8,0) {\texttt{u\_l2\_cache}\\16 tập $\times$ 2 đường};
+    \node[box, fill=chIIIgray!20] (ram) at (19.2,0) {\texttt{u\_main\_memory}\\64 khối};
+
+    % Yêu cầu (đi xuống) và phản hồi (đi lên)
+    \foreach \a/\b/\up/\dn in {cpu/l1/{địa chỉ 8 bit\\dữ liệu ghi 8 bit}/{dữ liệu đọc 8 bit},
+                               l1/l2/{địa chỉ khối 6 bit\\dữ liệu ghi 32 bit}/{dữ liệu đọc 32 bit},
+                               l2/ram/{địa chỉ khối 6 bit\\dữ liệu ghi 32 bit}/{dữ liệu đọc 32 bit}} {
+      \draw[arr] ([yshift=0.28cm]\a.east) -- node[sig, above] {\up} ([yshift=0.28cm]\b.west);
+      \draw[arr] ([yshift=-0.28cm]\b.west) -- node[sig, below] {\dn} ([yshift=-0.28cm]\a.east);
+    }
+  \end{tikzpicture}}
+  \caption{Sơ đồ kiến trúc tổng thể của hệ thống cache hai cấp}
+  \label{fig:ch3-kien-truc}
+\end{figure}
+
+Giữa mỗi cặp cấp liền kề có hai chiều truyền: chiều yêu cầu đi xuống mang địa chỉ và dữ liệu ghi, chiều phản hồi đi lên mang dữ liệu đọc. Mỗi cấp chỉ giao tiếp với cấp ngay trên và ngay dưới nó; bộ xử lý không truy cập trực tiếp vào L2 hay bộ nhớ chính. Độ rộng của từng giao diện được tóm tắt trong bảng~\ref{tab:ch3-giao-dien}.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Độ rộng tín hiệu tại các giao diện}
+  \label{tab:ch3-giao-dien}
+  \begin{tabular}{l c c c l}
+    \toprule
+    \textbf{Giao diện} & \textbf{Địa chỉ} & \textbf{Dữ liệu ghi} & \textbf{Dữ liệu đọc} & \textbf{Tên dây trong module top} \\
+    \midrule
+    CPU -- L1  & 8 bit (byte) & 8 bit  & 8 bit  & \texttt{cpu\_*} \\
+    L1 -- L2   & 6 bit (khối) & 32 bit & 32 bit & \texttt{l1\_l2\_*}, \texttt{l2\_l1\_*} \\
+    L2 -- RAM  & 6 bit (khối) & 32 bit & 32 bit & \texttt{l2\_mem\_*}, \texttt{mem\_l2\_*} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Phía bộ xử lý làm việc với từng byte, trong khi giữa các cấp bộ nhớ dữ liệu được truyền theo nguyên khối 32 bit. Như vậy cache L1 là nơi chuyển đổi giữa đơn vị byte của bộ xử lý và đơn vị khối của hệ thống nhớ: khi đọc, L1 chọn ra một byte từ khối bằng offset; khi ghi, L1 chỉ sửa đúng byte tương ứng trong khối.
+
+\subsection{Giao thức bắt tay}
+
+Cả ba giao diện dùng chung một cấu trúc tín hiệu, được liệt kê trong bảng~\ref{tab:ch3-bat-tay}.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Các tín hiệu của một giao diện giữa hai cấp}
+  \label{tab:ch3-bat-tay}
+  \begin{tabular}{l l p{8.2cm}}
+    \toprule
+    \textbf{Tín hiệu} & \textbf{Chiều} & \textbf{Ý nghĩa} \\
+    \midrule
+    \texttt{req\_valid}     & Cấp trên $\to$ cấp dưới & Cấp trên có yêu cầu; địa chỉ và dữ liệu trên dây đã hợp lệ \\
+    \texttt{req\_ready}     & Cấp dưới $\to$ cấp trên & Cấp dưới đang rảnh và sẵn sàng nhận yêu cầu \\
+    \texttt{req\_write}     & Cấp trên $\to$ cấp dưới & Bằng 1 nếu là yêu cầu ghi, bằng 0 nếu là yêu cầu đọc \\
+    Địa chỉ                 & Cấp trên $\to$ cấp dưới & Địa chỉ byte (CPU -- L1) hoặc địa chỉ khối (các giao diện còn lại) \\
+    Dữ liệu ghi             & Cấp trên $\to$ cấp dưới & Dữ liệu cần ghi \\
+    \texttt{resp\_valid}    & Cấp dưới $\to$ cấp trên & Yêu cầu đã hoàn tất; bằng 1 trong đúng một chu kỳ \\
+    Dữ liệu đọc             & Cấp dưới $\to$ cấp trên & Dữ liệu trả về, hợp lệ khi \texttt{resp\_valid} bằng 1 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Một yêu cầu chỉ được nhận tại cạnh lên của xung nhịp khi \texttt{req\_valid} và \texttt{req\_ready} cùng bằng 1. Tín hiệu sẵn sàng luôn do bên nhận phát ra. Chiều phản hồi không cần tín hiệu sẵn sàng, vì bên gửi yêu cầu luôn ở trạng thái chờ phản hồi và luôn sẵn sàng nhận. Việc dùng chung một giao thức cho mọi giao diện giúp mỗi module chỉ cần biết cách giao tiếp với một kiểu cổng duy nhất; mặt trên của L2 và mặt trên của bộ nhớ chính có cùng tên và cùng ý nghĩa cổng.
+
+\subsection{Vai trò của module top}
+
+Module top \texttt{cache\_hierarchy} không chứa logic xử lý nào. Nội dung của nó gồm bốn phần: khai báo tham số, khai báo cổng giao tiếp với bộ xử lý, khai báo các dây nội bộ giữa các cấp, và tạo ba thể hiện module con rồi nối chúng với nhau. Có thể hình dung module top như một bo mạch gắn ba linh kiện: bản thân bo mạch không xử lý dữ liệu mà chỉ cung cấp đường kết nối.
+
+Nhìn từ bên ngoài, toàn bộ hệ thống chỉ có một giao diện duy nhất là giao diện với bộ xử lý. Bộ xử lý không biết bên trong có bao nhiêu cấp cache; nó chỉ thấy một bộ nhớ duy nhất. Đây chính là ý tưởng cốt lõi của phân cấp bộ nhớ.
+
+% =====================================================================
+\section{Cấu trúc lưu trữ của cache}
+\label{sec:ch3-cache-line}
+
+\subsection{Cấu trúc một dòng cache}
+
+Hình~\ref{fig:ch3-cache-line} trình bày các trường của một dòng cache tại L1 và L2.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[
+      f/.style={draw, minimum height=0.7cm, align=center, font=\small},
+      bn/.style={font=\footnotesize, text=chIIIgray}]
+    \foreach \y/\name/\tag/\tot in {0/L1/3/37, -1.1/L2/2/36} {
+      \node[font=\small\bfseries, anchor=east] at (-0.15,\y) {\name};
+      \node[f, minimum width=0.8cm, fill=chIIIred!30, anchor=west] at (0,\y)   {V};
+      \node[f, minimum width=0.8cm, fill=chIIIred!30, anchor=west] at (0.8,\y) {D};
+      \node[f, minimum width=1.6cm, fill=chIIIred!15, anchor=west] at (1.6,\y) {Tag (\tag)};
+      \foreach \k/\t in {0/Byte 3, 1/Byte 2, 2/Byte 1, 3/Byte 0} {
+        \node[f, minimum width=1.7cm, fill=chIIIlight, anchor=west] at (3.2+1.7*\k,\y) {\t};
+      }
+      \node[font=\small, anchor=west] at (10.1,\y) {$= \tot$ bit};
+    }
+    \foreach \k/\t in {0/{[31:24]}, 1/{[23:16]}, 2/{[15:8]}, 3/{[7:0]}} {
+      \node[bn] at (4.05+1.7*\k,-1.75) {\t};
+    }
+    \node[font=\small, anchor=west] at (10.1,-1.75) {Dữ liệu 32 bit};
+  \end{tikzpicture}
+  \caption{Cấu trúc một dòng cache tại L1 và L2}
+  \label{fig:ch3-cache-line}
+\end{figure}
+
+Mỗi dòng cache gồm bốn trường:
+\begin{itemize}
+  \item \textbf{V (valid)}: cho biết dòng có đang chứa một khối hợp lệ hay không. Khi reset, toàn bộ bit valid được xóa về 0.
+  \item \textbf{D (dirty)}: cho biết khối đã bị sửa so với cấp dưới. Nếu bit này bằng 1, khối phải được ghi trả trước khi bị thay thế.
+  \item \textbf{Tag}: được so sánh với trường tag của địa chỉ để xác định trúng hay trượt.
+  \item \textbf{Dữ liệu}: nguyên khối 4 byte, tức 32 bit.
+\end{itemize}
+
+Tổng cộng, một dòng của L1 có $1 + 1 + 3 + 32 = 37$ bit, một dòng của L2 có 36 bit do tag ngắn hơn một bit. Ngoài ra, \emph{mỗi tập} (không phải mỗi dòng) có thêm một bit LRU cho biết đường nào sẽ bị thay thế tiếp theo, vì LRU là thông tin so sánh giữa hai đường trong cùng một tập. Dòng cache không cần lưu index, vì index chính là vị trí của tập chứa dòng đó.
+
+\textbf{Thứ tự byte trong khối.} Byte có offset $k$ nằm ở các bit $[8k+7 : 8k]$ của khối, tức byte offset 0 nằm ở 8 bit thấp nhất. Chẳng hạn khối 0 ban đầu chứa bốn byte \texttt{00}, \texttt{01}, \texttt{02}, \texttt{03}, được biểu diễn thành giá trị 32 bit \texttt{0x03020100}. Khi bộ xử lý ghi giá trị \texttt{EE} vào địa chỉ \texttt{0x01} (offset 1), chỉ các bit $[15:8]$ thay đổi và khối trở thành \texttt{0x0302EE00}. Đây cũng là giá trị được kiểm tra trong bộ nhớ chính ở kịch bản TC08, chứng tỏ byte đã sửa được truyền qua L1, L2 xuống bộ nhớ chính mà ba byte còn lại vẫn giữ nguyên.
+
+\subsection{Hiện thực trong Verilog}
+
+Trong mã nguồn, mỗi trường của dòng cache được hiện thực bằng một mảng riêng, đánh chỉ số theo tập và đường, như trong đoạn mã~\ref{lst:ch3-mang}.
+
+\begin{lstlisting}[caption={Khai báo bộ nhớ lưu trữ trong \texttt{l1\_cache}},label={lst:ch3-mang}]
+reg valid_array [0:NUM_SETS-1][0:NUM_WAYS-1];
+reg dirty_array [0:NUM_SETS-1][0:NUM_WAYS-1];
+
+reg [TAG_BITS-1:0]
+    tag_array [0:NUM_SETS-1][0:NUM_WAYS-1];
+
+reg [BLOCK_WIDTH-1:0]
+    data_array [0:NUM_SETS-1][0:NUM_WAYS-1];
+
+// 0 = Way 0 is the next victim
+// 1 = Way 1 is the next victim
+reg lru_array [0:NUM_SETS-1];
+\end{lstlisting}
+
+Chẳng hạn, \texttt{valid\_array[3][1]} là bit valid của dòng thuộc tập 3, đường 1. Riêng \texttt{lru\_array} là mảng một chiều vì mỗi tập chỉ có một bit LRU. Việc tách thành các mảng riêng giúp mã nguồn rõ ràng, vì mỗi trường được đọc và ghi ở những thời điểm khác nhau; ví dụ khi ghi trúng, cache chỉ sửa dữ liệu và bit dirty mà không thay đổi tag. Cache L2 dùng cấu trúc khai báo tương tự với số tập và số bit tag của riêng nó.
+
+\subsection{Chi phí lưu trữ}
+
+Ngoài dữ liệu, cache cần thêm các bit quản lý gồm valid, dirty, tag của mọi dòng và bit LRU của mọi tập. Chi phí lưu trữ của hai cache được trình bày trong bảng~\ref{tab:ch3-chi-phi}.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Chi phí lưu trữ của cache L1 và L2}
+  \label{tab:ch3-chi-phi}
+  \begin{tabular}{l c c}
+    \toprule
+    & \textbf{Cache L1} & \textbf{Cache L2} \\
+    \midrule
+    Số dòng                                      & 16    & 32 \\
+    Số bit mỗi dòng                              & 37    & 36 \\
+    Bit dữ liệu                                  & $16 \times 32 = 512$ & $32 \times 32 = 1024$ \\
+    Bit valid, dirty, tag                        & $16 \times 5 = 80$   & $32 \times 4 = 128$ \\
+    Bit LRU                                      & 8     & 16 \\
+    Bit quản lý                                  & 88    & 144 \\
+    \textbf{Tổng}                                & \textbf{600} & \textbf{1168} \\
+    Tỉ lệ bit quản lý                            & $\approx 14{,}7\%$ & $\approx 12{,}3\%$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Phần bit quản lý là chi phí để cache biết khối nào đang nằm ở đâu và đã bị sửa hay chưa. Tỉ lệ này ở L2 thấp hơn L1 vì tag của L2 ngắn hơn một bit. Nói chung, khi kích thước khối tăng, mỗi tag quản lý được nhiều byte dữ liệu hơn nên tỉ lệ bit quản lý giảm.
+
+% =====================================================================
+\section{Tổng kết chương}
+
+Chương này đã xác định phạm vi và kiến trúc của hệ thống mô phỏng. Hệ thống gồm cache L1 64 byte, cache L2 128 byte và bộ nhớ chính 256 byte, cùng kích thước khối 4 byte, toàn bộ cấu hình được tập trung tại module top thông qua năm tham số. Địa chỉ 8 bit được tách thành tag, index, offset theo dạng 3--3--2 tại L1 và 2--4--2 tại L2; giữa các cấp chỉ truyền địa chỉ khối 6 bit và dữ liệu nguyên khối 32 bit. Các cấp được nối với nhau bằng cùng một giao thức bắt tay valid--ready, và mỗi dòng cache lưu bit valid, bit dirty, tag cùng dữ liệu của khối.
+
+Chương~\ref{ch4} sẽ trình bày chi tiết thiết kế bên trong từng module, đặc biệt là máy trạng thái điều khiển của cache L1 và cache L2.
