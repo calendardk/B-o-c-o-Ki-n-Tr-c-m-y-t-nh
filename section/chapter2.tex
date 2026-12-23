@@ -1,3 +1,288 @@
 % !TeX root = ../main.tex
 \chapter{Cơ sở lý thuyết}
 \label{ch2}
+
+\section{Phân cấp bộ nhớ (Memory Hierarchy)}
+
+\subsection{Bối cảnh và sự đánh đổi trong thiết kế bộ nhớ}
+Trong kiến trúc máy tính hiện đại, hiệu năng tổng thể không chỉ phụ thuộc vào tốc độ tính toán của bộ xử lý trung tâm (CPU) mà còn chịu giới hạn trực tiếp bởi khả năng cung cấp lệnh và dữ liệu của hệ thống nhớ. Thực tế phát triển công nghệ bán dẫn cho thấy tốc độ xử lý của CPU tăng trưởng nhanh hơn đáng kể so với tốc độ cải thiện độ trễ của bộ nhớ chính (DRAM), tạo ra điểm nghẽn thường được gọi là ``Bức tường bộ nhớ'' (\textit{The Memory Wall}) \cite{patterson2020}. Khi dữ liệu chưa sẵn sàng, CPU buộc phải dừng chờ (\textit{stall}) trong nhiều chu kỳ xung nhịp, làm suy giảm mạnh thông lượng thực thi.
+
+Về mặt lý tưởng, một hệ thống nhớ mong muốn hội tụ đồng thời ba yếu tố: tốc độ siêu nhanh ngang tầm CPU, dung lượng lớn và chi phí thấp. Tuy nhiên, không có công nghệ nhớ đơn lẻ nào đáp ứng đồng thời cả ba yêu cầu này:
+\begin{itemize}
+    \item \textbf{SRAM (Static RAM):} Có độ trễ truy cập rất thấp, phù hợp đặt gần CPU, nhưng chi phí và diện tích silicon trên mỗi bit cao hơn nhiều so với DRAM nên chỉ dùng làm bộ nhớ đệm (Cache).
+    \item \textbf{DRAM (Dynamic RAM):} Có mật độ lưu trữ cao và giá thành rẻ, phù hợp làm bộ nhớ chính (Main Memory), nhưng độ trễ truy cập cao gấp nhiều lần SRAM.
+\end{itemize}
+
+\subsection{Cấu trúc phân cấp bộ nhớ}
+Để giải quyết sự đánh đổi trên, máy tính sử dụng mô hình \textbf{phân cấp bộ nhớ} (\textit{Memory Hierarchy}) bằng cách ghép nối nhiều tầng nhớ khác nhau:
+\[
+\text{Thanh ghi (Reg)} \leftrightarrow \text{Cache L1 (SRAM)} \leftrightarrow \text{Cache L2 (SRAM)} \leftrightarrow \text{Main Memory (DRAM)} \leftrightarrow \text{SSD / HDD}
+\]
+Trong kiến trúc này, tầng càng gần CPU có dung lượng càng nhỏ, tốc độ càng nhanh và giá thành trên mỗi bit càng cao; ngược lại, tầng càng xa CPU có dung lượng càng lớn, chi phí thấp hơn nhưng độ trễ cao hơn. Tầng trên lưu giữ một phần dữ liệu để phục vụ truy cập nhanh, và dữ liệu giữa các tầng cache thường được trao đổi theo đơn vị \textbf{khối} (\textit{block} hay \textit{cache line}). Mục tiêu của mô hình là giúp hệ thống đạt được dung lượng lớn của tầng dưới cùng với thời gian truy cập trung bình tiệm cận độ trễ của tầng trên cùng khi tỉ lệ trúng (hit rate) cao \cite{patterson2020}.
+
+\begin{table}[h!]
+\centering
+\caption{Thông số đặc trưng minh họa của các tầng nhớ (tổng hợp từ \cite{hennessy2017})}
+\label{tab:hierarchy}
+\begin{tabular}{|l|l|p{4.5cm}|p{3.5cm}|}
+\hline
+\textbf{Tầng nhớ} & \textbf{Công nghệ} & \textbf{Dung lượng điển hình} & \textbf{Độ trễ điển hình} \\
+\hline
+Thanh ghi & Flip-flop & Vài trăm byte & $< 1\text{ ns}$ \\
+\hline
+Cache L1 & SRAM & $32 - 64\text{ KB}$ & $\approx 1\text{ ns}$ \\
+\hline
+Cache L2 & SRAM & $256\text{ KB} - 2\text{ MB}$ & $\approx 3 - 5\text{ ns}$ \\
+\hline
+Main Memory & DRAM & $8 - 64\text{ GB}$ & $50 - 100\text{ ns}$ \\
+\hline
+SSD & Flash & $0.5 - 4\text{ TB}$ & $\approx 100\ \mu\text{s}$ \\
+\hline
+\end{tabular}
+\end{table}
+
+\textit{Lưu ý:} Các số liệu trong Bảng~\ref{tab:hierarchy} mang tính minh họa cho hệ thống thực tế, thay đổi theo kiến trúc, tần số và công nghệ chế tạo; đây không phải là thông số của mô hình mô phỏng Verilog trong đề tài.
+
+\section{Thời gian truy cập trung bình (AMAT)}
+Hiệu quả định lượng của một hệ thống bộ nhớ đệm thường được đánh giá thông qua chỉ số \textbf{Thời gian truy cập bộ nhớ trung bình} (\textit{Average Memory Access Time} -- AMAT). Với một tầng cache, ba đại lượng cơ bản bao gồm:
+\begin{itemize}
+    \item \textbf{Hit time ($T_{\text{hit}}$):} Thời gian truy cập khi dữ liệu có sẵn trong cache.
+    \item \textbf{Miss rate ($m$):} Tỉ lệ các lượt truy cập không tìm thấy dữ liệu trong cache.
+    \item \textbf{Miss penalty ($P_{\text{miss}}$):} Thời gian phụ trội cần thiết để nạp khối dữ liệu từ tầng nhớ thấp hơn.
+\end{itemize}
+
+Công thức tính AMAT cho một tầng cache:
+\begin{equation}
+\text{AMAT} = T_{\text{hit}} + m \times P_{\text{miss}}
+\end{equation}
+
+Khi mở rộng sang hệ thống hai tầng cache L1 và L2 theo mô hình đơn giản hóa (chưa xét riêng chi phí ghi trả khối bẩn), miss penalty của L1 chính là AMAT của tầng L2:
+\begin{equation}
+\text{AMAT} = T_{L1} + m_{L1}\left(T_{L2} + m_{L2} \cdot T_{\text{MEM}}\right)
+\end{equation}
+trong đó $m_{L2}$ là tỉ lệ miss cục bộ trên các lượt truy cập xuống L2.
+
+\textbf{Ví dụ minh họa:} Giả sử $T_{L1} = 1$ chu kỳ, $m_{L1} = 5\%$, $T_{L2} = 10$ chu kỳ, $m_{L2} = 20\%$ và $T_{\text{MEM}} = 100$ chu kỳ:
+\begin{itemize}
+    \item Nếu chỉ có L1: $\text{AMAT} = 1 + 0.05 \times 100 = 6$ chu kỳ.
+    \item Nếu có thêm L2: $\text{AMAT} = 1 + 0.05 \times (10 + 0.2 \times 100) = 2.5$ chu kỳ.
+\end{itemize}
+Ví dụ cho thấy vai trò then chốt của Cache L2 trong việc giảm mạnh miss penalty của L1 và cải thiện đáng kể hiệu năng truy cập chung.
+
+\section{Cache Hit, Cache Miss và mô hình phân loại 3C}
+
+\subsection{Cơ chế xử lý Hit và Miss}
+Khi CPU gửi một địa chỉ tới L1, bộ điều khiển cache kiểm tra xem khối chứa địa chỉ đó có đang hiện diện hợp lệ hay không (thỏa mãn đồng thời điều kiện $\text{Valid} = 1$ và $\text{Tag}$ khớp):
+\begin{itemize}
+    \item \textbf{Cache Hit:} Khối dữ liệu đang nằm trong cache. Yêu cầu đọc hoặc ghi được phục vụ ngay lập tức, chỉ tiêu tốn \textit{hit time}.
+    \item \textbf{Cache Miss:} Khối dữ liệu không có trong cache. Hệ thống phải chọn một khối nạn nhân (\textit{victim}) nếu tập đã đầy, nạp khối cần thiết từ tầng dưới lên cache rồi mới phục vụ CPU, làm phát sinh \textit{miss penalty}.
+\end{itemize}
+
+Trong hệ thống hai tầng L1--L2, một miss tại L1 sẽ sinh ra yêu cầu đọc khối xuống L2 (và có thể kèm giao dịch ghi trả nếu khối nạn nhân bị sửa đổi). Chỉ khi xảy ra đọc miss tại L2 hoặc ghi trả khối bẩn từ L2 thì hệ thống mới phải truy cập xuống Main Memory.
+
+\subsection{Phân loại Cache Miss theo mô hình 3C}
+Để phân tích nguyên nhân gây trượt và định hướng tối ưu thiết kế, các sự kiện miss được phân thành ba nhóm (mô hình 3C) như trình bày ở Bảng~\ref{tab:3c}.
+
+\begin{table}[h!]
+\centering
+\caption{Phân loại Cache Miss theo mô hình 3C}
+\label{tab:3c}
+\begin{tabular}{|l|p{5.5cm}|p{5.5cm}|}
+\hline
+\textbf{Loại miss} & \textbf{Nguyên nhân} & \textbf{Hướng giảm thiểu} \\
+\hline
+Compulsory (Cold miss) & Lần đầu tiên truy cập một khối dữ liệu mà cache chưa từng lưu trữ trước đó. & Tăng kích thước khối để khai thác tính cục bộ không gian. \\
+\hline
+Capacity miss & Tập dữ liệu đang sử dụng của chương trình lớn hơn tổng dung lượng của cache. & Tăng dung lượng cache hoặc bổ sung thêm tầng cache. \\
+\hline
+Conflict miss & Nhiều khối khác nhau cùng ánh xạ vào một tập (set), đẩy nhau ra ngoài dù các tập khác vẫn còn trống. & Tăng độ kết hợp (số way) và áp dụng chính sách thay thế hiệu quả hơn. \\
+\hline
+\end{tabular}
+\end{table}
+
+\textbf{Liên hệ với đề tài:} Với cache ban đầu rỗng, truy cập khối A lần đầu là \textit{compulsory miss}. Trong chuỗi truy cập $A, B, C, A$ với ba khối cùng ánh xạ vào một tập 2-way, lần truy cập lại A là \textit{conflict miss}. Nếu xét một cache liên kết hoàn toàn 16 dòng dùng LRU, việc truy cập 17 khối khác nhau rồi đọc lại khối đầu tiên sẽ gây ra \textit{capacity miss}.
+
+\section{Nguyên lý cục bộ (Principle of Locality)}
+Hệ thống phân cấp bộ nhớ chỉ thực sự phát huy hiệu quả nhờ \textbf{nguyên lý cục bộ}: chương trình máy tính không truy cập bộ nhớ một cách hoàn toàn ngẫu nhiên mà trong một khoảng thời gian ngắn thường chỉ tập trung vào một vùng nhỏ của không gian địa chỉ \cite{patterson2020}. Nguyên lý này gồm hai khía cạnh:
+\begin{itemize}
+    \item \textbf{Cục bộ thời gian (Temporal Locality):} Dữ liệu hoặc lệnh vừa được truy cập có xác suất cao sẽ sớm được sử dụng lại (ví dụ: biến cộng dồn \texttt{sum}, biến đếm \texttt{i} và thân vòng lặp). Hệ thống khai thác đặc tính này bằng cách giữ lại các khối mới truy cập trong cache và ưu tiên thay thế khối lâu chưa được dùng nhất (LRU / Pseudo-LRU).
+    \item \textbf{Cục bộ không gian (Spatial Locality):} Dữ liệu nằm ở các địa chỉ lân cận với dữ liệu vừa truy cập có xác suất cao sẽ sớm được sử dụng (ví dụ: duyệt tuần tự các phần tử mảng \texttt{a[0], a[1], a[2], ...}). Hệ thống khai thác đặc tính này bằng cách nạp trọn vẹn một khối gồm nhiều byte liền kề mỗi khi xảy ra miss.
+\end{itemize}
+
+Xét vòng lặp \texttt{for (i = 0; i < N; i++) sum = sum + a[i];} với mảng byte (\texttt{uint8\_t}) căn theo biên khối 4 byte, cache ban đầu rỗng và không có thay thế xen kẽ: cứ mỗi 4 phần tử liên tiếp, truy cập đầu tiên bị miss nhưng 3 phần tử kế tiếp đều hit ngay trong L1, giúp tỉ lệ miss trên truy cập mảng chỉ còn khoảng $25\%$.
+
+\section{Tổ chức ánh xạ và phân tích địa chỉ}
+
+\subsection{Ba phương thức ánh xạ khối vào cache}
+Cách thức ánh xạ một khối từ bộ nhớ chính vào các dòng (line) của cache quyết định sự cân bằng giữa tỉ lệ xung đột và chi phí phần cứng (Bảng~\ref{tab:mapping}).
+
+\begin{table}[h!]
+\centering
+\caption{So sánh ba phương thức ánh xạ khối vào cache}
+\label{tab:mapping}
+\begin{tabular}{|l|p{3.2cm}|p{3.8cm}|p{3.5cm}|}
+\hline
+\textbf{Tiêu chí} & \textbf{Direct Mapped} & \textbf{Set Associative ($N$-way)} & \textbf{Fully Associative} \\
+\hline
+Vị trí khối có thể nằm & 1 dòng cố định & 1 tập cố định, $N$ way bất kỳ & Bất kỳ dòng nào trong cache \\
+\hline
+Số bộ so sánh tag & $1$ & $N$ & Bằng tổng số dòng \\
+\hline
+Mức độ Conflict miss & Nhiều & Ít & Không có \\
+\hline
+Chi phí phần cứng & Thấp & Trung bình & Cao \\
+\hline
+\end{tabular}
+\end{table}
+
+Kiến trúc \textbf{Set Associative} (cụ thể là \textbf{2-way set associative} trong đề tài) là điểm cân bằng hợp lý giữa việc giảm mạnh \textit{conflict miss} so với ánh xạ trực tiếp và giữ chi phí phần cứng, độ trễ so khớp ở mức chấp nhận được so với ánh xạ liên kết hoàn toàn.
+
+\subsection{Phân tích địa chỉ và cơ chế tra cứu 2-way}
+Một địa chỉ byte từ CPU được chia thành ba trường bit liên tiếp:
+\begin{itemize}
+    \item \textbf{Offset} ($\log_2(\text{byte/khối})$ bit): Định vị byte cụ thể bên trong khối dữ liệu.
+    \item \textbf{Index} ($\log_2(\text{số tập})$ bit): Xác định tập (set) mà khối được ánh xạ vào.
+    \item \textbf{Tag} (các bit cao còn lại): Phân biệt các khối khác nhau cùng ánh xạ vào một tập, được lưu kèm khối trong cache để so sánh.
+\end{itemize}
+Việc ghép hai trường \textbf{Tag} và \textbf{Index} (tức bỏ đi các bit Offset) tạo thành \textbf{địa chỉ khối} (\textit{block address}), dùng cho giao tiếp cấp khối giữa các tầng nhớ.
+
+\textbf{Ví dụ:} Với địa chỉ rộng 8 bit, kích thước khối 4 byte và cache gồm 8 tập:
+\[
+\text{Offset} = \log_2 4 = 2\text{ bit}, \quad \text{Index} = \log_2 8 = 3\text{ bit}, \quad \text{Tag} = 8 - 3 - 2 = 3\text{ bit}.
+\]
+Địa chỉ $\texttt{0x4A} = 010\,010\,10_2$ sẽ có $\text{Tag} = 2$, $\text{Index} = 2$ và $\text{Offset} = 2$ (byte thứ 3 của khối).
+
+Khi tra cứu trong cache 2-way set associative:
+\begin{enumerate}
+    \item Dùng trường \textbf{Index} để chọn tập tương ứng gồm Way 0 và Way 1.
+    \item So sánh song song \textbf{Tag} của địa chỉ với tag lưu tại từng way $k \in \{0, 1\}$:
+    \[
+    \text{hit}_k = V_k \land (\text{tag}_k = \text{Tag})
+    \]
+    \item Nếu xảy ra hit, bộ chọn kênh (MUX) chọn khối dữ liệu của way trúng và dùng \textbf{Offset} để trích xuất (hoặc cập nhật) đúng byte mục tiêu.
+\end{enumerate}
+
+\section{Chính sách ghi dữ liệu (Write Policy)}
+
+\subsection{Chính sách khi Write Hit: Write-through và Write-back}
+Khi thao tác ghi trúng một khối đang nằm trong cache, hệ thống có thể áp dụng một trong hai chính sách so sánh tại Bảng~\ref{tab:writehit}.
+
+\begin{table}[h!]
+\centering
+\caption{So sánh chính sách Write-through và Write-back}
+\label{tab:writehit}
+\begin{tabular}{|l|p{5.5cm}|p{5.5cm}|}
+\hline
+\textbf{Tiêu chí} & \textbf{Write-through} & \textbf{Write-back} \\
+\hline
+Cách ghi & Ghi đồng thời vào cache và tầng dưới. & Chỉ ghi vào cache; tầng dưới được cập nhật khi khối bị đẩy ra (evict). \\
+\hline
+Lưu lượng bus & Mỗi lệnh ghi đều tạo giao dịch xuống tầng dưới. & Gộp nhiều lần ghi vào cùng khối thành một lần ghi trả duy nhất. \\
+\hline
+Tính nhất quán & Tầng dưới luôn được cập nhật theo mỗi lệnh ghi. & Tầng dưới có thể tạm cũ cho tới khi xảy ra ghi ngược. \\
+\hline
+Phần cứng bổ sung & Bộ đệm ghi (Write buffer). & Bit trạng thái bẩn (Dirty bit) cho mỗi dòng. \\
+\hline
+\end{tabular}
+\end{table}
+
+Trong chính sách \textbf{Write-back}, mỗi dòng cache có thêm một bit \textbf{Dirty ($D$)}:
+\begin{itemize}
+    \item $D = 0$ (\textit{clean}): Khối chưa có thay đổi cần đồng bộ; khi bị thay thế chỉ cần ghi đè trực tiếp.
+    \item $D = 1$ (\textit{dirty}): Khối đã bị sửa đổi so với tầng dưới; khi bị thay thế bắt buộc phải thực hiện chu trình \textbf{ghi ngược} (\textit{write-back}) xuống tầng dưới để bảo toàn dữ liệu.
+\end{itemize}
+
+\subsection{Chính sách khi Write Miss: Write-allocate và No-write-allocate}
+\begin{itemize}
+    \item \textbf{Write-allocate (\textit{fetch on write}):} Khi ghi trượt, hệ thống cấp phát một dòng cache cho khối cần ghi. Nếu chỉ ghi một phần khối (như ghi 1 byte tại L1), cache bắt buộc phải đọc toàn bộ khối cũ từ tầng dưới về trước để bảo toàn các byte còn lại, sau đó mới cập nhật byte đích và đặt $D = 1$.
+    \item \textbf{No-write-allocate:} Khi ghi trượt, dữ liệu được ghi thẳng xuống tầng dưới mà không nạp khối vào cache.
+\end{itemize}
+
+Trong thực tế thiết kế, cặp \textbf{Write-back + Write-allocate} thường đi cùng nhau để tận dụng tính cục bộ cho các lần ghi tiếp theo vào cùng khối \cite{hennessy2017}. Quy trình đầy đủ khi xảy ra miss tại L1 theo cặp chính sách này gồm: (1) chọn khối nạn nhân trong tập; (2) nếu nạn nhân có $D = 1$ thì ghi ngược xuống tầng dưới; (3) đọc khối cần dùng từ tầng dưới và nạp vào cache với $V = 1$; (4) nếu là lệnh đọc thì trả byte cho CPU ($D = 0$), nếu là lệnh ghi thì sửa byte đích và đặt $D = 1$.
+
+\section{Chính sách thay thế khối và quan hệ giữa các tầng}
+
+\subsection{Chính sách thay thế khối và Pseudo-LRU}
+Khi xảy ra miss, bộ điều khiển luôn ưu tiên chọn way còn trống ($V = 0$). Chỉ khi tất cả các way trong tập đều hợp lệ, thuật toán thay thế mới được kích hoạt để chọn khối nạn nhân (Bảng~\ref{tab:replace}).
+
+\begin{table}[h!]
+\centering
+\caption{So sánh các chính sách thay thế khối phổ biến}
+\label{tab:replace}
+\begin{tabular}{|l|p{7cm}|l|}
+\hline
+\textbf{Chính sách} & \textbf{Nguyên tắc hoạt động} & \textbf{Bit trạng thái / tập} \\
+\hline
+Random & Chọn ngẫu nhiên một way trong tập. & $0$ (chưa tính bộ sinh số) \\
+\hline
+FIFO & Đuổi khối được nạp vào sớm nhất. & $\lceil \log_2 N \rceil$ bit \\
+\hline
+LRU & Đuổi khối lâu nhất chưa được truy cập. & Tối thiểu $\lceil \log_2 N! \rceil$ bit \\
+\hline
+Pseudo-LRU & Xấp xỉ LRU bằng cây nhị phân ($N$ là lũy thừa của 2). & $N - 1$ bit \\
+\hline
+\end{tabular}
+\end{table}
+
+Thuật toán \textbf{Tree Pseudo-LRU} dùng cây nhị phân gồm $N - 1$ bit cho mỗi tập: khi tìm nạn nhân sẽ đi từ gốc theo hướng bit chỉ; khi truy cập một way sẽ lật các bit trên đường đi để chúng chỉ ra xa way đó. Với trường hợp \textbf{2-way} ($N = 2$) trong đề tài, cây chỉ còn đúng 1 nút tương ứng \textbf{1 bit LRU cho mỗi tập}:
+\begin{itemize}
+    \item Truy cập Way 0 $\Rightarrow$ đặt $\text{LRU} = 1$ (đánh dấu Way 1 là nạn nhân kế tiếp).
+    \item Truy cập Way 1 $\Rightarrow$ đặt $\text{LRU} = 0$ (đánh dấu Way 0 là nạn nhân kế tiếp).
+\end{itemize}
+Đặc biệt, với kiến trúc 2-way, Pseudo-LRU 1 bit \textbf{trùng khớp hoàn toàn với LRU chính xác}. Bảng~\ref{tab:lru_ex} minh họa hoạt động của cơ chế này với chuỗi truy cập $A, B, A, C, B$ vào cùng một tập 2-way.
+
+\begin{table}[h!]
+\centering
+\caption{Ví dụ minh họa LRU 1 bit trên một tập 2-way}
+\label{tab:lru_ex}
+\begin{tabular}{|c|c|c|c|c|p{5.5cm}|}
+\hline
+\textbf{Truy cập} & \textbf{Kết quả} & \textbf{Way 0} & \textbf{Way 1} & \textbf{LRU sau} & \textbf{Giải thích} \\
+\hline
+A & Miss & A & -- & 1 & Way 0 trống $\Rightarrow$ nạp A vào Way 0 \\
+\hline
+B & Miss & A & B & 0 & Way 1 trống $\Rightarrow$ nạp B vào Way 1 \\
+\hline
+A & Hit & A & B & 1 & Dùng Way 0 $\Rightarrow$ LRU trỏ Way 1 \\
+\hline
+C & Miss & A & C & 0 & Tập đầy, $\text{LRU} = 1 \Rightarrow$ đuổi B \\
+\hline
+B & Miss & B & C & 1 & Tập đầy, $\text{LRU} = 0 \Rightarrow$ đuổi A \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{Chính sách quan hệ giữa các mức (NINE)}
+Trong hệ thống cache đa cấp L1--L2, đề tài áp dụng chính sách \textbf{NINE} (\textit{Non-Inclusive Non-Exclusive}): L2 không bắt buộc phải chứa bản sao của mọi khối đang có trong L1 (như mô hình \textit{inclusive}) và cũng không ràng buộc một khối chỉ được tồn tại ở duy nhất một tầng (như mô hình \textit{exclusive}). Nhờ đó, hệ thống loại bỏ được các tín hiệu vô hiệu hóa ngược (\textit{back-invalidation}) phức tạp, đồng thời tăng tính linh hoạt và dung lượng hiệu dụng của tầng L2.
+
+\section{Tổng kết cơ sở lý thuyết và áp dụng trong đề tài}
+Bảng~\ref{tab:summary} tổng hợp cách các khái niệm nền tảng được ánh xạ trực tiếp vào mô hình thiết kế hệ thống cache L1--L2 bằng Verilog của nhóm.
+
+\begin{table}[h!]
+\centering
+\caption{Ánh xạ từ cơ sở lý thuyết vào thiết kế hệ thống L1--L2}
+\label{tab:summary}
+\begin{tabular}{|l|p{9.5cm}|}
+\hline
+\textbf{Khái niệm lý thuyết} & \textbf{Áp dụng trong hệ thống L1--L2} \\
+\hline
+Memory Hierarchy & Phân cấp $\text{CPU} \rightarrow \text{L1} \rightarrow \text{L2} \rightarrow \text{Main Memory}$. \\
+\hline
+Hit / Miss & Miss ở L1 tạo yêu cầu xuống L2; đọc miss ở L2 hoặc ghi trả dirty truy cập RAM. \\
+\hline
+Principle of Locality & Trao đổi theo khối 4 byte (spatial); giữ lại khối vừa truy cập (temporal). \\
+\hline
+Set Associative & Cả L1 và L2 đều tổ chức theo kiến trúc 2-way set associative. \\
+\hline
+Tag / Index / Offset & Tách từ địa chỉ 8 bit để chọn tập, so khớp tag và chọn byte tại L1. \\
+\hline
+Write-back + Write-allocate & Ghi chỉ cập nhật cache; khối dirty được ghi ngược khi bị thay thế. \\
+\hline
+Dirty bit & Đánh dấu dòng đã sửa đổi để quyết định có cần ghi trả hay không. \\
+\hline
+LRU 2-way & Dùng 1 bit LRU cho mỗi tập, luôn ưu tiên chọn way trống ($V = 0$) trước. \\
+\hline
+Inclusion Policy (NINE) & L1 và L2 hoạt động độc lập, không bắt buộc bao hàm hay độc quyền. \\
+\hline
+\end{tabular}
+\end{table}
