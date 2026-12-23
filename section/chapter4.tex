@@ -114,6 +114,151 @@ end
 Với thiết kế này, mọi giao dịch đọc và ghi khối từ cache L2 xuống bộ nhớ chính đều có độ trễ cố định 1 chu kỳ bận trước khi phát xung \texttt{resp\_valid}. Hành vi đơn giản và tất định này giúp việc kiểm chứng giao thức bắt tay, quan sát dạng sóng trên GTKWave và đối chiếu dữ liệu giữa các cấp bộ nhớ trở nên rõ ràng, dễ theo dõi.
 
 % =====================================================================
+% Phần mô tả mô-đun l1_cache
+% =====================================================================
+\section{Thiết kế mô-đun cache L1 (\texttt{l1\_cache})}
+\label{sec:ch4-l1}
+
+Mô-đun \texttt{l1\_cache} (tệp \texttt{rtl/cache/l1\_cache.v}) nằm trên đường truy cập của bộ xử lý giả lập trong testbench. L1 nhận các yêu cầu đọc hoặc ghi từng byte, tra bộ nhớ cache và phản hồi dữ liệu 8 bit cho CPU. Khi không tìm thấy khối cần truy cập, L1 yêu cầu cache L2 nạp cả khối 4 byte trước khi phục vụ byte của CPU.
+
+L1 sử dụng cấu trúc 2-way set associative với 8 tập. Mỗi khối gồm 4 byte, nên dung lượng dữ liệu là $8 \times 2 \times 4 = 64$ byte. Cache L1 hoạt động theo chính sách write-back kết hợp write-allocate: chỉ ghi dữ liệu xuống L2 khi khối dirty bị thay thế, còn một ghi miss sẽ nạp khối xuống cache rồi mới cập nhật byte được ghi.
+
+\subsection{Giao diện cổng và tham số cấu hình}
+
+Mô-đun \texttt{l1\_cache} được tham số hóa theo độ rộng địa chỉ, độ rộng dữ liệu, kích thước khối và số tập. Các tham số dẫn xuất được tính bằng hàm \texttt{\$clog2} và cần thỏa mãn cấu hình địa chỉ, kích thước khối và số tập là lũy thừa của 2.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Các cổng giao tiếp chính của mô-đun \texttt{l1\_cache}}
+  \label{tab:ch4-l1-ports}
+  \small
+  \begin{tabularx}{\linewidth}{l l c >{\raggedright\arraybackslash}X}
+    \toprule
+    \textbf{Tín hiệu} & \textbf{Chiều} & \textbf{Độ rộng} & \textbf{Chức năng} \\
+    \midrule
+    \texttt{clk}, \texttt{rst\_n} & Input & 1 & Xung nhịp và reset mức thấp \\
+    \midrule
+    \multicolumn{4}{l}{\emph{Giao diện với CPU giả lập}} \\
+    \texttt{cpu\_req\_valid} & Input & 1 & CPU yêu cầu đọc hoặc ghi \\
+    \texttt{cpu\_req\_ready} & Output & 1 & L1 sẵn sàng nhận yêu cầu mới \\
+    \texttt{cpu\_addr} & Input & 8 & Địa chỉ byte của truy cập \\
+    \texttt{cpu\_we} & Input & 1 & \texttt{1} là ghi byte, \texttt{0} là đọc byte \\
+    \texttt{cpu\_wdata} & Input & 8 & Dữ liệu byte cần ghi \\
+    \texttt{cpu\_resp\_valid} & Output & 1 & Hoàn tất truy cập, bằng \texttt{1} trong một chu kỳ \\
+    \texttt{cpu\_rdata} & Output & 8 & Dữ liệu byte trả về cho CPU \\
+    \midrule
+    \multicolumn{4}{l}{\emph{Giao diện với cache L2}} \\
+    \texttt{l2\_req\_valid} & Output & 1 & L1 gửi yêu cầu đọc hoặc ghi khối xuống L2 \\
+    \texttt{l2\_req\_ready} & Input & 1 & L2 sẵn sàng nhận yêu cầu \\
+    \texttt{l2\_req\_write} & Output & 1 & \texttt{1} là ghi trả khối, \texttt{0} là đọc khối \\
+    \texttt{l2\_req\_block\_addr} & Output & 6 & Địa chỉ khối gửi xuống L2 \\
+    \texttt{l2\_req\_wdata} & Output & 32 & Khối dirty cần ghi trả \\
+    \texttt{l2\_resp\_valid} & Input & 1 & L2 báo hoàn tất yêu cầu \\
+    \texttt{l2\_resp\_rdata} & Input & 32 & Khối dữ liệu trả từ L2 \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Tổ chức dữ liệu và phân tách địa chỉ}
+
+L1 lưu thông tin cache bằng các mảng thanh ghi được đánh chỉ mục theo \texttt{[set][way]}:
+\begin{itemize}
+  \item \texttt{valid\_array}: bit valid cho biết dòng hiện có khối hợp lệ hay không;
+  \item \texttt{dirty\_array}: bit dirty cho biết khối đã bị CPU ghi sửa so với cấp dưới;
+  \item \texttt{tag\_array}: tag dùng để phân biệt các khối khác nhau cùng ánh xạ vào một tập;
+  \item \texttt{data\_array}: dữ liệu khối 32 bit, trong đó offset 0 tương ứng với byte có trọng số thấp nhất;
+  \item \texttt{lru\_array}: một bit LRU cho mỗi tập vì tập chỉ có hai way.
+\end{itemize}
+
+Địa chỉ byte 8 bit được tách thành ba trường, như trong Đoạn mã~\ref{lst:ch4-l1-addr}.
+\begin{lstlisting}[caption={Tách địa chỉ truy cập tại cache L1},label={lst:ch4-l1-addr}]
+assign cpu_offset = cpu_addr[OFFSET_BITS-1:0];
+assign cpu_set    = cpu_addr[OFFSET_BITS+INDEX_BITS-1:OFFSET_BITS];
+assign cpu_tag    = cpu_addr[ADDR_WIDTH-1:OFFSET_BITS+INDEX_BITS];
+assign cpu_block_addr = cpu_addr[ADDR_WIDTH-1:OFFSET_BITS];
+\end{lstlisting}
+
+Với cấu hình mặc định, offset dài 2 bit, index dài 3 bit và tag dài 3 bit. Hai bit offset chọn một trong bốn byte của khối, ba bit index chọn một trong tám tập, còn ba bit tag so khớp khối trong hai way. Địa chỉ khối 6 bit được tạo bằng cách bỏ hai bit offset khi gửi yêu cầu xuống L2.
+
+\subsection{Máy trạng thái điều khiển}
+
+Hoạt động của L1 được điều khiển bằng FSM gồm tám trạng thái. Bảng~\ref{tab:ch4-l1-states} mô tả công việc tại mỗi trạng thái.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Chức năng các trạng thái của FSM trong \texttt{l1\_cache}}
+  \label{tab:ch4-l1-states}
+  \small
+  \begin{tabularx}{\linewidth}{l >{\raggedright\arraybackslash}X}
+    \toprule
+    \textbf{Trạng thái} & \textbf{Công việc} \\
+    \midrule
+    \texttt{IDLE} & Chờ và chốt yêu cầu đọc/ghi từ CPU. \\
+    \texttt{LOOKUP} & Kiểm tra tag và valid ở hai way, xử lý hit hoặc chuẩn bị miss. \\
+    \texttt{EVICT\_REQ} & Gửi khối dirty của victim xuống L2. \\
+    \texttt{EVICT\_WAIT} & Chờ L2 xác nhận đã hoàn tất ghi trả. \\
+    \texttt{FETCH\_REQ} & Gửi yêu cầu đọc khối xuống L2. \\
+    \texttt{FETCH\_WAIT} & Chờ khối dữ liệu và lưu vào \texttt{fill\_buffer}. \\
+    \texttt{INSTALL} & Cài khối vào way, cập nhật dữ liệu byte, valid, dirty và LRU. \\
+    \texttt{RESPOND} & Phát \texttt{cpu\_resp\_valid} trong một chu kỳ rồi quay về \texttt{IDLE}. \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Các tín hiệu bắt tay ở cấp trên và cấp dưới được suy ra trực tiếp từ trạng thái để tránh xảy ra yêu cầu trùng lặp. Đoạn mã~\ref{lst:ch4-l1-fsm-signals} minh họa logic giao tiếp cốt lõi.
+
+\begin{lstlisting}[float=!htbp,caption={Cờ bắt tay và yêu cầu giao tiếp của \texttt{l1\_cache}},label={lst:ch4-l1-fsm-signals}]
+assign cpu_req_ready = rst_n && (state == IDLE);
+assign l2_req_valid  = (state == EVICT_REQ) ||
+                       (state == FETCH_REQ);
+assign l2_req_write  = (state == EVICT_REQ);
+assign l2_req_block_addr = (state == EVICT_REQ)
+                         ? victim_block_addr
+                         : req_block_addr;
+\end{lstlisting}
+
+\subsection{Tra cứu hit, miss và thay thế khối}
+
+Trong trạng thái \texttt{LOOKUP}, L1 kiểm tra đồng thời hai way:
+\[
+\texttt{hit}_i = \texttt{valid}[set][i]
+\land (\texttt{tag}[set][i] = \texttt{cpu\_tag})
+\]
+Nếu một way hit, \texttt{RESPOND} hoặc thao tác ghi được thực hiện ngay trong chu kỳ tra cứu. Với yêu cầu đọc, byte tương ứng được trích từ khối bằng \texttt{cpu\_offset}; với yêu cầu ghi, byte đó được thay bằng \texttt{cpu\_wdata} và bit dirty của way được đặt bằng \texttt{1}.
+
+Nếu cả hai way đều trượt, L1 chọn way nạn nhân theo thứ tự ưu tiên sau:
+\begin{enumerate}
+  \item chọn way 0 nếu \texttt{valid[set][0] = 0};
+  \item nếu way 0 hợp lệ, chọn way 1 nếu \texttt{valid[set][1] = 0};
+  \item nếu cả hai way đều hợp lệ, chọn way mà một bit LRU của tập đang chỉ tới.
+\end{enumerate}
+
+Bit LRU được cập nhật khi truy cập một way: cách hiện thực đặt LRU bằng số của way còn lại. Ví dụ truy cập way 0 đặt \texttt{lru[set] = 1}; truy cập way 1 đặt \texttt{lru[set] = 0}. Với hai way, bit này tương đương chính xác với LRU.
+
+\subsection{Write-back, write-allocate và cài khối mới}
+
+Nếu khối nạn nhân dirty, L1 chuyển sang \texttt{EVICT\_REQ} và gửi toàn bộ khối xuống L2. Địa chỉ khối ghi trả được ghép lại từ tag lưu trong victim và index của tập. Chỉ sau khi \texttt{l2\_resp\_valid} xác nhận ghi xong, L1 mới chuyển sang \texttt{FETCH\_REQ}.
+
+Sau đó, L1 đọc khối yêu cầu từ L2, lưu dữ liệu vào \texttt{fill\_buffer} tại \texttt{FETCH\_WAIT}, rồi chuyển sang \texttt{INSTALL}. Tại trạng thái này:
+\begin{itemize}
+  \item khối dữ liệu được ghi vào way nạn nhân;
+  \item bit valid được đặt bằng \texttt{1};
+  \item với yêu cầu đọc, dirty được đặt bằng \texttt{0};
+  \item với yêu cầu ghi, byte tương ứng offset được thay bằng \texttt{cpu\_wdata} và dirty được đặt bằng \texttt{1};
+  \item bit LRU được cập nhật để đánh dấu way vừa nạp là way được dùng gần đây.
+\end{itemize}
+
+Phương thức này được gọi là write-allocate. Ngay cả lúc ghi trượt, L1 vẫn nạp khối đầy đủ từ L2 để các byte không được CPU ghi không bị mất. Trong trường hợp victim dirty, dữ liệu cũ phải được ghi trả trước; sau đó khối mới mới được nạp để thay thế victim.
+
+\subsection{Trình tự truy cập mẫu}
+
+Xét yêu cầu đọc địa chỉ \texttt{0x00}. L1 tách được tag 0, set 0 và offset 0. Trong \texttt{LOOKUP}, hai way đều không hợp lệ hoặc không khớp tag, nên một way trống được chọn. L1 yêu cầu khối 0 từ L2, nhận khối \texttt{0x03020100}, cài vào way đã chọn và trả byte \texttt{0x00} cho CPU.
+
+Với yêu cầu ghi \texttt{0xEE} vào địa chỉ \texttt{0x01}, nếu khối 0 đã có trong L1 thì thao tác chỉ hit tại offset 1, byte thứ hai của khối được đổi từ \texttt{0x01} thành \texttt{0xEE} và bit dirty được bật. Khi CPU đọc lại \texttt{0x01}, L1 trả ngay \texttt{0xEE} mà không truy cập L2.
+
+Nếu write hit không còn trong tập do đã xảy ra thay thế, L1 thực hiện write-allocate: nạp khối cần ghi từ L2, thay byte được ghi, đánh dấu dirty rồi mới phản hồi CPU. Khi khối dirty bị đuổi bởi khối khác trong cùng tập, L1 ghi toàn khối dirty xuống L2 trước khi cài khối mới.
+
+% =====================================================================
 % Phần mô tả mô-đun l2_cache
 % =====================================================================
 \section{Thiết kế mô-đun cache L2 (\texttt{l2\_cache})}
