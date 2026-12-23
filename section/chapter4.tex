@@ -1,3 +1,114 @@
 % !TeX root = ../main.tex
 \chapter{Thiết kế và hiện thực hệ thống bằng Verilog}
 \label{ch4}
+
+% =====================================================================
+% Phần mô tả mô-đun main_memory (thành viên phụ trách code main_memory.v)
+% Các mục khác của Chương 4 (cấu trúc module, giao thức chung, FSM L1/L2,
+% quy trình Read/Write/Hit/Miss/Write-back) sẽ được bổ sung tại đây.
+% =====================================================================
+\section{Thiết kế mô-đun bộ nhớ chính (\texttt{main\_memory})}
+\label{sec:ch4-main-memory}
+
+Mô-đun \texttt{main\_memory} (tệp \texttt{rtl/memory/main\_memory.v}) đóng vai trò cấp nhớ cuối cùng trong hệ thống phân cấp bộ nhớ. Khác với bộ xử lý giả lập thao tác từng byte, bộ nhớ chính giao tiếp trực tiếp với cache L2 theo từng khối dữ liệu (\emph{block}) có kích thước 4 byte (32 bit), sử dụng giao thức bắt tay yêu cầu/phản hồi (\emph{request/response}) đồng bộ theo cạnh lên xung nhịp.
+
+\subsection{Tham số cấu hình và tổ chức lưu trữ}
+
+Mô-đun được tham số hóa bằng ba tham số chính và các hằng số dẫn xuất trong Bảng~\ref{tab:ch4-mm-params}. Với cấu hình mặc định, không gian nhớ gồm $2^{8-2} = 64$ khối, mỗi khối rộng $8 \times 4 = 32$ bit, tương đương tổng dung lượng 256 byte.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Tham số cấu hình mặc định của mô-đun \texttt{main\_memory}}
+  \label{tab:ch4-mm-params}
+  \small
+  \begin{tabularx}{\linewidth}{l c >{\raggedright\arraybackslash}X}
+    \toprule
+    \textbf{Tham số} & \textbf{Giá trị} & \textbf{Ý nghĩa} \\
+    \midrule
+    \texttt{ADDR\_WIDTH}       & 8  & Độ rộng địa chỉ byte của hệ thống (bit) \\
+    \texttt{DATA\_WIDTH}       & 8  & Độ rộng mỗi đơn vị dữ liệu cơ bản (bit) \\
+    \texttt{BLOCK\_BYTES}      & 4  & Số byte trong một khối nhớ \\
+    \texttt{OFFSET\_BITS}      & 2  & Số bit offset trong khối ($\log_2(\texttt{BLOCK\_BYTES})$) \\
+    \texttt{BLOCK\_ADDR\_WIDTH}& 6  & Độ rộng địa chỉ khối ($8 - 2 = 6$ bit) \\
+    \texttt{BLOCK\_WIDTH}      & 32 & Độ rộng dữ liệu của một khối ($8 \times 4 = 32$ bit) \\
+    \texttt{MEM\_BLOCKS}       & 64 & Tổng số khối trong bộ nhớ chính ($2^6$) \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Dữ liệu được lưu trữ trong một mảng thanh ghi hai chiều \texttt{reg [BLOCK\_WIDTH-1:0] mem [0:MEM\_BLOCKS-1]}. Việc lập chỉ mục trực tiếp theo \texttt{req\_block\_addr} giúp mọi thao tác đọc/ghi luôn thực hiện trọn vẹn trên một khối 4 byte đã căn lề, khớp hoàn toàn với cách trao đổi dữ liệu giữa L2 và bộ nhớ chính.
+
+\subsection{Giao diện cổng và tín hiệu điều khiển}
+
+Bảng~\ref{tab:ch4-mm-ports} liệt kê đầy đủ các cổng vào/ra của mô-đun \texttt{main\_memory}.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Mô tả các cổng giao tiếp của mô-đun \texttt{main\_memory}}
+  \label{tab:ch4-mm-ports}
+  \small
+  \begin{tabularx}{\linewidth}{l l c >{\raggedright\arraybackslash}X}
+    \toprule
+    \textbf{Tín hiệu} & \textbf{Chiều} & \textbf{Độ rộng} & \textbf{Chức năng} \\
+    \midrule
+    \texttt{clk}            & Input  & 1  & Xung nhịp đồng bộ hệ thống \\
+    \texttt{rst\_n}         & Input  & 1  & Tín hiệu đặt lại mức thấp (bất đồng bộ) \\
+    \texttt{req\_valid}     & Input  & 1  & L2 báo đang gửi yêu cầu đọc/ghi hợp lệ \\
+    \texttt{req\_ready}     & Output & 1  & RAM sẵn sàng nhận yêu cầu mới (\texttt{rst\_n \&\& \textasciitilde busy}) \\
+    \texttt{req\_write}     & Input  & 1  & Loại yêu cầu: \texttt{1} là ghi khối, \texttt{0} là đọc khối \\
+    \texttt{req\_block\_addr}& Input & 6  & Địa chỉ khối cần truy cập \\
+    \texttt{req\_wdata}     & Input  & 32 & Dữ liệu khối cần ghi khi \texttt{req\_write = 1} \\
+    \texttt{resp\_valid}    & Output & 1  & Báo giao dịch đã hoàn tất (kéo dài 1 chu kỳ) \\
+    \texttt{resp\_rdata}    & Output & 32 & Dữ liệu khối đọc ra khi \texttt{req\_write = 0} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Cơ chế hoạt động và quản lý trạng thái bận}
+
+Trạng thái xử lý của bộ nhớ chính được điều khiển bởi thanh ghi cờ 1 bit \texttt{busy}. Tín hiệu sẵn sàng được tạo bằng logic tổ hợp:
+\begin{equation*}
+  \texttt{req\_ready} = \texttt{rst\_n} \land (\neg \texttt{busy})
+\end{equation*}
+Nhờ đó, bộ nhớ chính chỉ chấp nhận một yêu cầu duy nhất tại một thời điểm và không nhận thêm yêu cầu mới khi đang bận hoặc đang ở trạng thái reset. Quá trình xử lý diễn ra theo hai pha trên cạnh lên của \texttt{clk}:
+
+\begin{enumerate}
+  \item \textbf{Khi \texttt{rst\_n = 0} (đặt lại hệ thống):} Các thanh ghi điều khiển và phản hồi gồm \texttt{busy}, \texttt{resp\_valid} và \texttt{resp\_rdata} được xóa về \texttt{0}. Mảng \texttt{mem} không bị xóa khi reset để bảo toàn dữ liệu khởi tạo do testbench nạp vào.
+  \item \textbf{Khi \texttt{busy = 0} (trạng thái rỗi):} Mặc định \texttt{resp\_valid <= 0}. Nếu xảy ra bắt tay \texttt{req\_valid \&\& req\_ready}, mô-đun kiểm tra \texttt{req\_write}:
+  \begin{itemize}
+    \item \emph{Ghi khối (\texttt{req\_write = 1}):} Lưu toàn bộ dữ liệu \texttt{req\_wdata} vào \texttt{mem[req\_block\_addr]}.
+    \item \emph{Đọc khối (\texttt{req\_write = 0}):} Đọc khối tại \texttt{mem[req\_block\_addr]} và chốt vào \texttt{resp\_rdata}.
+  \end{itemize}
+  Sau khi tiếp nhận yêu cầu, mô-đun chuyển sang trạng thái bận bằng cách gán \texttt{busy <= 1'b1}.
+  \item \textbf{Khi \texttt{busy = 1} (hoàn tất yêu cầu):} Ở cạnh lên xung nhịp kế tiếp, mô-đun hạ \texttt{busy <= 1'b0} và bật \texttt{resp\_valid <= 1'b1} trong đúng một chu kỳ để báo cho cache L2 biết phép đọc hoặc phép ghi trả (\emph{write-back}) đã hoàn tất. Sang chu kỳ sau đó, \texttt{resp\_valid} tự động trở về \texttt{0} và bộ nhớ chính quay lại trạng thái sẵn sàng nhận yêu cầu mới.
+\end{enumerate}
+
+Đoạn mã~\ref{lst:ch4-main-memory} trích lược logic điều khiển cốt lõi của mô-đun \texttt{main\_memory}.
+
+\begin{lstlisting}[caption={Logic điều khiển đọc/ghi và phản hồi của mô-đun \texttt{main\_memory}},label={lst:ch4-main-memory}]
+assign req_ready = rst_n && (~busy);
+
+always @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+        busy       <= 1'b0;
+        resp_valid <= 1'b0;
+        resp_rdata <= {BLOCK_WIDTH{1'b0}};
+    end else begin
+        resp_valid <= 1'b0;
+        if (!busy) begin
+            if (req_valid && req_ready) begin
+                if (req_write)
+                    mem[req_block_addr] <= req_wdata;
+                else
+                    resp_rdata <= mem[req_block_addr];
+                busy <= 1'b1;
+            end
+        end else begin
+            busy       <= 1'b0;
+            resp_valid <= 1'b1;
+        end
+    end
+end
+\end{lstlisting}
+
+Với thiết kế này, mọi giao dịch đọc và ghi khối từ cache L2 xuống bộ nhớ chính đều có độ trễ cố định 1 chu kỳ bận trước khi phát xung \texttt{resp\_valid}. Hành vi đơn giản và tất định này giúp việc kiểm chứng giao thức bắt tay, quan sát dạng sóng trên GTKWave và đối chiếu dữ liệu giữa các cấp bộ nhớ trở nên rõ ràng, dễ theo dõi.
