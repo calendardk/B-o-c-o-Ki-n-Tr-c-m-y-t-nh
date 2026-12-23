@@ -112,3 +112,214 @@ end
 \end{lstlisting}
 
 Với thiết kế này, mọi giao dịch đọc và ghi khối từ cache L2 xuống bộ nhớ chính đều có độ trễ cố định 1 chu kỳ bận trước khi phát xung \texttt{resp\_valid}. Hành vi đơn giản và tất định này giúp việc kiểm chứng giao thức bắt tay, quan sát dạng sóng trên GTKWave và đối chiếu dữ liệu giữa các cấp bộ nhớ trở nên rõ ràng, dễ theo dõi.
+
+% =====================================================================
+% Phần mô tả mô-đun l2_cache
+% =====================================================================
+\section{Thiết kế mô-đun cache L2 (\texttt{l2\_cache})}
+\label{sec:ch4-l2}
+
+Mô-đun \texttt{l2\_cache} (tệp \texttt{rtl/cache/l2\_cache.v}) nằm giữa cache L1 và bộ nhớ chính. L2 nhận từ L1 hai loại yêu cầu: đọc một khối khi L1 miss, và ghi một khối khi L1 ghi trả khối dirty. Nếu khối cần truy cập có sẵn, L2 trả lời ngay mà không dùng đến bộ nhớ chính. Nếu không, L2 tự chọn khối bị thay thế, ghi trả khối đó khi cần rồi mới hoàn thành yêu cầu.
+
+L2 xử lý lần lượt từng yêu cầu. Trong lúc đang phục vụ một yêu cầu, L2 không nhận yêu cầu mới.
+
+\subsection{Giao diện và tách địa chỉ}
+
+L2 có hai giao diện dùng cùng giao thức bắt tay đã nêu ở Chương~\ref{ch3}. Ở phía L1, L2 là bên nhận yêu cầu. Ở phía bộ nhớ chính, L2 là bên gửi yêu cầu và các cổng có thêm tiền tố \texttt{mem\_}. Bảng~\ref{tab:ch4-l2-ports} liệt kê các cổng này.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Các cổng giao tiếp của mô-đun \texttt{l2\_cache}}
+  \label{tab:ch4-l2-ports}
+  \small
+  \begin{tabularx}{\linewidth}{l l c >{\raggedright\arraybackslash}X}
+    \toprule
+    \textbf{Tín hiệu} & \textbf{Chiều} & \textbf{Độ rộng} & \textbf{Chức năng} \\
+    \midrule
+    \texttt{clk}, \texttt{rst\_n} & Input & 1 & Xung nhịp và tín hiệu đặt lại mức thấp (bất đồng bộ) \\
+    \midrule
+    \multicolumn{4}{l}{\emph{Giao diện với L1}} \\
+    \texttt{req\_valid}       & Input  & 1  & L1 đang gửi một yêu cầu \\
+    \texttt{req\_ready}       & Output & 1  & L2 đang rảnh và có thể nhận yêu cầu \\
+    \texttt{req\_write}       & Input  & 1  & \texttt{1} là ghi khối, \texttt{0} là đọc khối \\
+    \texttt{req\_block\_addr} & Input  & 6  & Địa chỉ khối cần truy cập \\
+    \texttt{req\_wdata}       & Input  & 32 & Khối dữ liệu do L1 ghi trả \\
+    \texttt{resp\_valid}      & Output & 1  & Yêu cầu đã hoàn tất, bằng \texttt{1} trong một chu kỳ \\
+    \texttt{resp\_rdata}      & Output & 32 & Khối dữ liệu trả về cho L1 \\
+    \midrule
+    \multicolumn{4}{l}{\emph{Giao diện với bộ nhớ chính}} \\
+    \texttt{mem\_req\_valid}  & Output & 1  & L2 đang gửi một yêu cầu \\
+    \texttt{mem\_req\_ready}  & Input  & 1  & Bộ nhớ chính có thể nhận yêu cầu \\
+    \texttt{mem\_req\_write}  & Output & 1  & \texttt{1} khi ghi trả, \texttt{0} khi đọc khối \\
+    \texttt{mem\_req\_block\_addr} & Output & 6 & Địa chỉ khối gửi xuống bộ nhớ chính \\
+    \texttt{mem\_req\_wdata}  & Output & 32 & Khối dirty cần ghi trả \\
+    \texttt{mem\_resp\_valid} & Input  & 1  & Bộ nhớ chính đã hoàn tất yêu cầu \\
+    \texttt{mem\_resp\_rdata} & Input  & 32 & Khối dữ liệu đọc từ bộ nhớ chính \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Khi nhận yêu cầu, L2 lưu loại yêu cầu, địa chỉ khối và dữ liệu ghi vào ba thanh ghi \texttt{req\_write\_reg}, \texttt{req\_addr\_reg} và \texttt{req\_wdata\_reg}. Các bước sau chỉ dùng giá trị trong những thanh ghi này, nên L1 không cần giữ nguyên tín hiệu cho đến khi L2 xử lý xong.
+
+Địa chỉ nhận từ L1 là địa chỉ khối 6 bit nên L2 không có trường offset. Bốn bit thấp là index và hai bit cao là tag:
+
+\begin{lstlisting}[caption={Tách địa chỉ khối tại L2},label={lst:ch4-l2-addr}]
+assign current_set = req_addr_reg[INDEX_BITS-1:0];
+assign current_tag = req_addr_reg[BLOCK_ADDR_WIDTH-1:INDEX_BITS];
+\end{lstlisting}
+
+L2 lưu các trường valid, dirty, tag, dữ liệu và bit LRU bằng những mảng có cấu trúc giống L1, với 16 tập và tag 2 bit. Khi reset, các bit valid, dirty và LRU được xóa về \texttt{0}. Mảng tag và mảng dữ liệu không cần xóa, vì chúng chỉ có ý nghĩa khi bit valid bằng \texttt{1}.
+
+\subsection{Máy trạng thái điều khiển}
+
+Hoạt động của L2 được điều khiển bởi một máy trạng thái hữu hạn (FSM) gồm chín trạng thái, như trong Hình~\ref{fig:ch4-l2-fsm}. Bảng~\ref{tab:ch4-l2-states} mô tả công việc của từng trạng thái.
+
+\begin{figure}[htbp]
+  \centering
+  \resizebox{\linewidth}{!}{%
+  \begin{tikzpicture}[
+      st/.style={draw, thick, rounded corners, fill=white, minimum width=3.4cm,
+                 minimum height=0.9cm, font=\small\ttfamily, align=center},
+      a/.style={-{Stealth[length=2.2mm]}, thick},
+      lb/.style={font=\small, fill=white, inner sep=2pt, align=center}]
+    \node[st] (idle) at (0,0)       {IDLE};
+    \node[st] (look) at (6.6,0)     {LOOKUP};
+    \node[st] (er)   at (13.6,0)    {EVICT\_REQ};
+    \node[st] (rsp)  at (0,-3)      {RESPOND};
+    \node[st] (rr)   at (6.6,-3)    {READ\_REQ};
+    \node[st] (ew)   at (13.6,-3)   {EVICT\_WAIT};
+    \node[st] (ir)   at (0,-6)      {INSTALL\_READ};
+    \node[st] (rw)   at (6.6,-6)    {READ\_WAIT};
+    \node[st] (iw)   at (13.6,-6)   {INSTALL\_WRITE};
+    \draw[a] (idle) -- node[lb, above] {nhận yêu cầu} (look);
+    \draw[a] (look.south west) -- node[lb] {hit} (rsp.north east);
+    \draw[a] (look) -- node[lb, above] {miss,\\victim dirty} (er);
+    \draw[a] (look) -- node[lb] {đọc miss,\\không cần ghi trả} (rr);
+    \draw[a] (look.north) -- ++(0,1.4) -| node[lb, pos=0.25] {ghi miss, không cần ghi trả}
+      ([xshift=0.9cm]iw.east) -- (iw.east);
+    \draw[a] (er) -- node[lb] {\texttt{mem\_req\_ready}} (ew);
+    \draw[a] (ew) -- node[lb, above] {ghi trả xong,\\yêu cầu đọc} (rr);
+    \draw[a] (ew) -- node[lb] {ghi trả xong,\\yêu cầu ghi} (iw);
+    \draw[a] (rr) -- node[lb] {\texttt{mem\_req\_ready}} (rw);
+    \draw[a] (rw) -- node[lb, above] {nhận dữ liệu} (ir);
+    \draw[a] (ir) -- (rsp);
+    \draw[a] (iw.south) -- ++(0,-0.7) -| ([xshift=-0.9cm]rsp.west) -- (rsp.west);
+    \draw[a] (rsp) -- (idle);
+  \end{tikzpicture}}
+  \caption{Máy trạng thái điều khiển của cache L2}
+  \label{fig:ch4-l2-fsm}
+\end{figure}
+
+\begin{table}[htbp]
+  \centering
+  \caption{Chức năng các trạng thái của L2}
+  \label{tab:ch4-l2-states}
+  \small
+  \begin{tabularx}{\linewidth}{l >{\raggedright\arraybackslash}X}
+    \toprule
+    \textbf{Trạng thái} & \textbf{Công việc} \\
+    \midrule
+    \texttt{IDLE}           & Chờ yêu cầu từ L1. Khi bắt tay thành công, lưu yêu cầu vào thanh ghi. \\
+    \texttt{LOOKUP}         & So sánh tag ở hai way. Nếu hit thì đọc hoặc ghi khối ngay. Nếu miss thì chọn way để chứa khối mới. \\
+    \texttt{EVICT\_REQ}     & Gửi yêu cầu ghi trả khối victim, chờ bộ nhớ chính nhận. \\
+    \texttt{EVICT\_WAIT}    & Chờ bộ nhớ chính ghi xong khối victim. \\
+    \texttt{READ\_REQ}      & Gửi yêu cầu đọc khối, chờ bộ nhớ chính nhận. \\
+    \texttt{READ\_WAIT}     & Chờ dữ liệu và lưu vào \texttt{read\_buffer}. \\
+    \texttt{INSTALL\_READ}  & Nạp khối vừa đọc vào way đã chọn, đặt dirty bằng \texttt{0}. \\
+    \texttt{INSTALL\_WRITE} & Lưu khối do L1 gửi vào way đã chọn, đặt dirty bằng \texttt{1}. \\
+    \texttt{RESPOND}        & Phát \texttt{resp\_valid} trong một chu kỳ rồi quay về \texttt{IDLE}. \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Các tín hiệu bắt tay và yêu cầu gửi xuống bộ nhớ chính được suy ra trực tiếp từ trạng thái hiện tại, như trong Đoạn mã~\ref{lst:ch4-l2-mem}.
+
+\begin{lstlisting}[float=!htbp,caption={Tín hiệu bắt tay và yêu cầu gửi xuống bộ nhớ chính},label={lst:ch4-l2-mem}]
+assign req_ready     = rst_n && (state == IDLE);
+assign mem_req_valid = (state == EVICT_REQ) || (state == READ_REQ);
+assign mem_req_write = (state == EVICT_REQ);
+assign mem_req_block_addr = (state == EVICT_REQ) ?
+    {tag_array[current_set][victim_way_reg], current_set}
+    : req_addr_reg;
+assign mem_req_wdata = data_array[current_set][victim_way_reg];
+\end{lstlisting}
+
+Địa chỉ gửi xuống bộ nhớ chính phụ thuộc vào loại yêu cầu. Khi đọc, đó là địa chỉ khối mà L1 cần. Khi ghi trả, đó phải là địa chỉ của khối victim. Cache không lưu địa chỉ đầy đủ của khối, nên L2 ghép tag đang lưu ở way bị thay thế với index của tập để có lại địa chỉ này. Nếu dùng nhầm địa chỉ của yêu cầu hiện tại, khối victim sẽ ghi đè lên một khối khác trong bộ nhớ chính.
+
+\subsection{Tra cứu và chọn khối bị thay thế}
+
+Ở trạng thái \texttt{LOOKUP}, L2 kiểm tra bit valid và so sánh tag của cả hai way. Khi hit, L2 thực hiện luôn thao tác trên way tìm được:
+
+\begin{itemize}
+  \item \textbf{Đọc hit:} khối dữ liệu được đưa ra \texttt{resp\_rdata}, bit dirty giữ nguyên.
+  \item \textbf{Ghi hit:} toàn bộ khối được thay bằng dữ liệu L1 gửi xuống và bit dirty được đặt bằng \texttt{1}.
+\end{itemize}
+
+Khi miss, L2 chọn way để chứa khối mới theo Đoạn mã~\ref{lst:ch4-l2-miss}. Way còn trống được ưu tiên, nếu cả hai way đều có dữ liệu thì dùng bit LRU. Số hiệu way được lưu vào \texttt{victim\_way\_reg} để các trạng thái sau sử dụng.
+
+\begin{lstlisting}[caption={Chọn way và trạng thái tiếp theo khi L2 miss},label={lst:ch4-l2-miss}]
+if (!valid_array[current_set][0])
+    selected_way = 0;
+else if (!valid_array[current_set][1])
+    selected_way = 1;
+else
+    selected_way = lru_array[current_set];
+
+victim_way_reg <= selected_way[0];
+
+if (valid_array[current_set][selected_way] &&
+    dirty_array[current_set][selected_way])
+    state <= EVICT_REQ;
+else if (req_write_reg)
+    state <= INSTALL_WRITE;
+else
+    state <= READ_REQ;
+\end{lstlisting}
+
+Bit LRU của tập được cập nhật cả khi hit lẫn khi nạp khối mới, và luôn chỉ sang way còn lại so với way vừa dùng.
+
+\subsection{Xử lý đọc miss và ghi miss}
+
+Điểm khác biệt chính giữa L2 và L1 nằm ở cách xử lý ghi miss. L1 chỉ nhận một byte từ bộ xử lý nên phải đọc cả khối trước khi sửa. L2 luôn nhận một khối đầy đủ, vì vậy có thể lưu khối ngay mà không cần đọc bộ nhớ chính.
+
+\begin{itemize}
+  \item \textbf{Đọc miss:} L2 đọc khối từ bộ nhớ chính, giữ tạm trong \texttt{read\_buffer}, rồi nạp vào way đã chọn ở \texttt{INSTALL\_READ}. Khối vừa nạp giống với bộ nhớ chính nên dirty bằng \texttt{0}.
+  \item \textbf{Ghi miss:} L2 chuyển thẳng đến \texttt{INSTALL\_WRITE} để lưu khối do L1 gửi. Bộ nhớ chính chưa có dữ liệu này nên dirty phải bằng \texttt{1}. Nếu đặt bằng \texttt{0}, dữ liệu mới sẽ mất khi L2 thay thế khối.
+\end{itemize}
+
+Trong cả hai trường hợp, nếu way đã chọn đang chứa khối dirty, L2 đi qua \texttt{EVICT\_REQ} và \texttt{EVICT\_WAIT} trước. L2 chỉ ghi đè way này sau khi bộ nhớ chính báo đã ghi xong.
+
+Ghi miss ở L2 xảy ra khi L2 đã thay thế một khối mà L1 vẫn còn giữ. L2 không yêu cầu L1 bỏ bản sao, nên khi L1 ghi trả khối đó, L2 không còn dòng tương ứng để cập nhật.
+
+\subsection{Số chu kỳ xử lý}
+
+Bảng~\ref{tab:ch4-l2-cycles} cho biết đường đi qua FSM và số chu kỳ của từng tình huống. Số chu kỳ được tính từ khi L2 nhận yêu cầu đến khi \texttt{resp\_valid} chuyển sang \texttt{1}, và được đo bằng cách mô phỏng riêng \texttt{l2\_cache} ghép với \texttt{main\_memory}.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Đường đi qua FSM và số chu kỳ xử lý của L2}
+  \label{tab:ch4-l2-cycles}
+  \small
+  \begin{tabularx}{\linewidth}{l >{\raggedright\arraybackslash}X c}
+    \toprule
+    \textbf{Tình huống} & \textbf{Các trạng thái sau \texttt{IDLE}} & \textbf{Số chu kỳ} \\
+    \midrule
+    Đọc hit hoặc ghi hit
+      & \texttt{LOOKUP}, \texttt{RESPOND} & 2 \\
+    \addlinespace
+    Ghi miss, không ghi trả
+      & \texttt{LOOKUP}, \texttt{INSTALL\_WRITE}, \texttt{RESPOND} & 3 \\
+    \addlinespace
+    Đọc miss, không ghi trả
+      & \texttt{LOOKUP}, \texttt{READ\_REQ}, \texttt{READ\_WAIT}, \texttt{INSTALL\_READ}, \texttt{RESPOND} & 6 \\
+    \addlinespace
+    Ghi miss, có ghi trả
+      & \texttt{LOOKUP}, \texttt{EVICT\_REQ}, \texttt{EVICT\_WAIT}, \texttt{INSTALL\_WRITE}, \texttt{RESPOND} & 6 \\
+    \addlinespace
+    Đọc miss, có ghi trả
+      & \texttt{LOOKUP}, \texttt{EVICT\_REQ}, \texttt{EVICT\_WAIT}, \texttt{READ\_REQ}, \texttt{READ\_WAIT}, \texttt{INSTALL\_READ}, \texttt{RESPOND} & 9 \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Mỗi trạng thái chờ \texttt{EVICT\_WAIT} và \texttt{READ\_WAIT} kéo dài hai chu kỳ vì bộ nhớ chính cần một chu kỳ bận trước khi phát \texttt{mem\_resp\_valid}. Đọc miss có ghi trả chậm nhất vì phải truy cập bộ nhớ chính hai lần.
