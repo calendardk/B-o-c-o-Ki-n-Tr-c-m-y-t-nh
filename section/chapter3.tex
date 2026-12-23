@@ -3,9 +3,6 @@
 \label{ch3}
 
 % Màu riêng cho các hình của chương 3
-\definecolor{chIIIred}{RGB}{166,25,46}
-\definecolor{chIIIgray}{RGB}{90,90,90}
-\definecolor{chIIIlight}{RGB}{238,238,238}
 
 Chương~2 đã trình bày các khái niệm chung về bộ nhớ cache như ánh xạ kết hợp theo tập, cách tách địa chỉ thành tag, index, offset, chính sách ghi trả và thuật toán thay thế LRU. Chương này áp dụng các khái niệm đó vào hệ thống cụ thể của nhóm. Nội dung lần lượt xác định phạm vi của đề tài, đặc tả từng cấp bộ nhớ, cách hệ thống được tham số hóa, cách một địa chỉ được phân tích tại mỗi cấp, sơ đồ kết nối các module và cấu trúc lưu trữ của một dòng cache.
 
@@ -150,23 +147,23 @@ Mỗi địa chỉ byte 8 bit được tách thành ba trường: tag, index và
   \centering
   \begin{tikzpicture}[
       f/.style={draw, minimum height=0.75cm, align=center, font=\small},
-      bn/.style={font=\footnotesize, text=chIIIgray}]
+      bn/.style={font=\footnotesize, text=black}]
     % L1: Tag 3 | Index 3 | Offset 2  (1 cm mỗi bit)
     \node[anchor=east, font=\small\bfseries] at (-0.2,0) {L1};
-    \node[f, minimum width=3cm, fill=chIIIred!25,  anchor=west] at (0,0) {Tag (3 bit)};
-    \node[f, minimum width=3cm, fill=chIIIgray!25, anchor=west] at (3,0) {Index (3 bit)};
-    \node[f, minimum width=2cm, fill=chIIIlight,   anchor=west] at (6,0) {Offset (2 bit)};
+    \node[f, minimum width=3cm, fill=white,  anchor=west] at (0,0) {Tag (3 bit)};
+    \node[f, minimum width=3cm, fill=white, anchor=west] at (3,0) {Index (3 bit)};
+    \node[f, minimum width=2cm, fill=white,   anchor=west] at (6,0) {Offset (2 bit)};
     \foreach \b [count=\k from 0] in {7,6,5,4,3,2,1,0} {
       \node[bn] at (0.5+\k, 0.62) {\b};
     }
     % L2: Tag 2 | Index 4 | Offset 2
     \node[anchor=east, font=\small\bfseries] at (-0.2,-1.4) {L2};
-    \node[f, minimum width=2cm, fill=chIIIred!25,  anchor=west] at (0,-1.4) {Tag (2 bit)};
-    \node[f, minimum width=4cm, fill=chIIIgray!25, anchor=west] at (2,-1.4) {Index (4 bit)};
-    \node[f, minimum width=2cm, fill=chIIIlight,   anchor=west] at (6,-1.4) {Offset (2 bit)};
+    \node[f, minimum width=2cm, fill=white,  anchor=west] at (0,-1.4) {Tag (2 bit)};
+    \node[f, minimum width=4cm, fill=white, anchor=west] at (2,-1.4) {Index (4 bit)};
+    \node[f, minimum width=2cm, fill=white,   anchor=west] at (6,-1.4) {Offset (2 bit)};
     % Địa chỉ khối
-    \draw[thick, chIIIred, |-|] (0,-2.1) -- (6,-2.1);
-    \node[font=\footnotesize, text=chIIIred] at (3,-2.45)
+    \draw[thick, |-|] (0,-2.1) -- (6,-2.1);
+    \node[font=\footnotesize, text=black] at (3,-2.45)
       {Địa chỉ khối 6 bit = \texttt{addr[7:2]}, được gửi từ L1 xuống L2};
   \end{tikzpicture}
   \caption{Cách tách địa chỉ 8 bit tại cache L1 và cache L2}
@@ -216,10 +213,10 @@ Bảng~\ref{tab:ch3-anh-xa} liệt kê vị trí của các khối được dùn
     \toprule
     \textbf{Khối} & \textbf{Địa chỉ byte} & \textbf{Tập L1} & \textbf{Tập L2} & \textbf{Kịch bản sử dụng} \\
     \midrule
-    0  & \texttt{0x00 -- 0x03} & \textcolor{chIIIred}{\textbf{0}} & \textcolor{chIIIred}{\textbf{0}} & TC01 -- TC04, TC08 \\
-    8  & \texttt{0x20 -- 0x23} & \textcolor{chIIIred}{\textbf{0}} & 8 & TC04, TC08 \\
-    16 & \texttt{0x40 -- 0x43} & \textcolor{chIIIred}{\textbf{0}} & \textcolor{chIIIred}{\textbf{0}} & TC04, TC08 \\
-    32 & \texttt{0x80 -- 0x83} & \textcolor{chIIIred}{\textbf{0}} & \textcolor{chIIIred}{\textbf{0}} & TC08 \\
+    0  & \texttt{0x00 -- 0x03} & \textbf{0} & \textbf{0} & TC01 -- TC04, TC08 \\
+    8  & \texttt{0x20 -- 0x23} & \textbf{0} & 8 & TC04, TC08 \\
+    16 & \texttt{0x40 -- 0x43} & \textbf{0} & \textbf{0} & TC04, TC08 \\
+    32 & \texttt{0x80 -- 0x83} & \textbf{0} & \textbf{0} & TC08 \\
     \midrule
     1  & \texttt{0x04 -- 0x07} & 1 & 1 & TC05, TC07 \\
     9  & \texttt{0x24 -- 0x27} & 1 & 9 & TC07 \\
@@ -246,19 +243,19 @@ Hình~\ref{fig:ch3-kien-truc} trình bày sơ đồ kiến trúc tổng thể c�
   \centering
   \resizebox{\linewidth}{!}{%
   \begin{tikzpicture}[
-      box/.style={draw, rounded corners, fill=chIIIred!12, align=center,
+      box/.style={draw, rounded corners, fill=white, align=center,
                   font=\small, minimum width=3.2cm, minimum height=1.5cm},
       arr/.style={-{Stealth[length=2.2mm]}, thick},
       sig/.style={font=\small, align=center}]
     % Khung module top
-    \draw[dashed, thick, chIIIred, rounded corners] (4.65,-2.0) rectangle (21.2,2.4);
-    \node[font=\small\bfseries, text=chIIIred, anchor=north east] at (21.1,2.35)
+    \draw[dashed, thick, rounded corners] (4.65,-2.0) rectangle (21.2,2.4);
+    \node[font=\small\bfseries, text=black, anchor=north east] at (21.1,2.35)
          {cache\_hierarchy (module top)};
 
-    \node[box, fill=chIIIlight] (cpu) at (0,0)  {CPU giả lập\\(testbench)};
+    \node[box, fill=white] (cpu) at (0,0)  {CPU giả lập\\(testbench)};
     \node[box] (l1)  at (6.4,0)  {\texttt{u\_l1\_cache}\\8 tập $\times$ 2 đường};
     \node[box] (l2)  at (12.8,0) {\texttt{u\_l2\_cache}\\16 tập $\times$ 2 đường};
-    \node[box, fill=chIIIgray!20] (ram) at (19.2,0) {\texttt{u\_main\_memory}\\64 khối};
+    \node[box, fill=white] (ram) at (19.2,0) {\texttt{u\_main\_memory}\\64 khối};
 
     % Yêu cầu (đi xuống) và phản hồi (đi lên)
     \foreach \a/\b/\up/\dn in {cpu/l1/{địa chỉ 8 bit\\dữ liệu ghi 8 bit}/{dữ liệu đọc 8 bit},
@@ -334,14 +331,14 @@ Hình~\ref{fig:ch3-cache-line} trình bày các trường của một dòng cach
   \centering
   \begin{tikzpicture}[
       f/.style={draw, minimum height=0.7cm, align=center, font=\small},
-      bn/.style={font=\footnotesize, text=chIIIgray}]
+      bn/.style={font=\footnotesize, text=black}]
     \foreach \y/\name/\tag/\tot in {0/L1/3/37, -1.1/L2/2/36} {
       \node[font=\small\bfseries, anchor=east] at (-0.15,\y) {\name};
-      \node[f, minimum width=0.8cm, fill=chIIIred!30, anchor=west] at (0,\y)   {V};
-      \node[f, minimum width=0.8cm, fill=chIIIred!30, anchor=west] at (0.8,\y) {D};
-      \node[f, minimum width=1.6cm, fill=chIIIred!15, anchor=west] at (1.6,\y) {Tag (\tag)};
+      \node[f, minimum width=0.8cm, fill=white, anchor=west] at (0,\y)   {V};
+      \node[f, minimum width=0.8cm, fill=white, anchor=west] at (0.8,\y) {D};
+      \node[f, minimum width=1.6cm, fill=white, anchor=west] at (1.6,\y) {Tag (\tag)};
       \foreach \k/\t in {0/Byte 3, 1/Byte 2, 2/Byte 1, 3/Byte 0} {
-        \node[f, minimum width=1.7cm, fill=chIIIlight, anchor=west] at (3.2+1.7*\k,\y) {\t};
+        \node[f, minimum width=1.7cm, fill=white, anchor=west] at (3.2+1.7*\k,\y) {\t};
       }
       \node[font=\small, anchor=west] at (10.1,\y) {$= \tot$ bit};
     }
