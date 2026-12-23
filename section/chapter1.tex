@@ -1,3 +1,121 @@
 % !TeX root = ../main.tex
 \chapter{Bối cảnh và giới thiệu đề tài}
 \label{ch1}
+
+Trong kiến trúc máy tính hiện đại, hiệu năng thực thi của một chương trình không chỉ được quyết định bởi tốc độ tính toán của bộ xử lý trung tâm (CPU), mà còn chịu chi phối mạnh mẽ bởi khả năng cung cấp lệnh và dữ liệu của hệ thống nhớ. Dù CPU có khả năng thực hiện hàng tỷ phép tính mỗi giây, năng lực đó cũng không thể được khai thác trọn vẹn nếu dữ liệu cần xử lý thường xuyên phải chờ đợi từ bộ nhớ chính. Chương này phân tích bối cảnh \emph{Memory Wall} dẫn đến sự ra đời của kiến trúc phân cấp bộ nhớ, trình bày động cơ khiến nhóm lựa chọn đề tài mô phỏng hệ thống cache đa cấp L1--L2 bằng Verilog, đồng thời xác định rõ bài toán đặt ra, mục tiêu cần đạt được và bố cục của toàn bộ báo cáo.
+
+% =====================================================================
+\section{Bối cảnh Memory Wall}
+\label{sec:ch1-memory-wall}
+
+\subsection{Khoảng cách tốc độ giữa bộ xử lý và bộ nhớ chính}
+
+Kể từ khi máy tính điện tử ra đời, một trong những xu hướng phát triển nổi bật nhất là sự gia tăng nhanh chóng về tốc độ của CPU nhờ thu nhỏ tiến trình bán dẫn, nâng cao tần số xung nhịp và cải tiến vi kiến trúc (như kỹ thuật đường ống lệnh \emph{pipeline}, thực thi siêu vô hướng và dự đoán rẽ nhánh). Trái lại, tốc độ truy cập của bộ nhớ chính sử dụng công nghệ DRAM (\emph{Dynamic Random-Access Memory}) lại cải thiện chậm hơn rất nhiều. Nguyên nhân cốt lõi nằm ở mục tiêu thiết kế của hai thành phần này: trong khi CPU được tối ưu để xử lý logic ở tốc độ cao nhất, bộ nhớ chính lại phải ưu tiên mật độ lưu trữ lớn và chi phí thấp trên mỗi bit để đáp ứng nhu cầu dung lượng ngày càng tăng của hệ điều hành và các ứng dụng.
+
+Sự chênh lệch tốc độ kéo dài qua nhiều thập kỷ đã tạo nên hiện tượng được giới kiến trúc máy tính gọi là \textbf{bức tường bộ nhớ} (\emph{Memory Wall}). Khi khoảng cách giữa chu kỳ xung nhịp của CPU và độ trễ truy cập của DRAM lên tới hàng chục hoặc hàng trăm chu kỳ, mỗi lần bộ xử lý phải chờ dữ liệu từ bộ nhớ chính đều gây ra trạng thái dừng chờ (\emph{stall}). Về mặt định lượng, thời gian truy cập bộ nhớ trung bình (AMAT -- \emph{Average Memory Access Time}) của một hệ thống có bộ nhớ đệm có thể được biểu diễn dưới dạng tổng quát như sau:
+\begin{equation}
+  \mathrm{AMAT} = T_{\mathrm{hit}} + r_{\mathrm{miss}} \times P_{\mathrm{miss}}
+  \label{eq:ch1-amat}
+\end{equation}
+trong đó $T_{\mathrm{hit}}$ là thời gian truy cập khi dữ liệu có sẵn trong bộ nhớ đệm, $r_{\mathrm{miss}}$ là tỷ lệ trượt (\emph{miss rate}) và $P_{\mathrm{miss}}$ là chi phí độ trễ phải trả khi phải lấy dữ liệu từ cấp bộ nhớ thấp hơn. Biểu thức~\eqref{eq:ch1-amat} cho thấy khi độ trễ $P_{\mathrm{miss}}$ của bộ nhớ chính lớn, ngay cả một tỷ lệ trượt nhỏ cũng có thể làm tăng đáng kể thời gian truy cập trung bình và kéo giảm hiệu năng toàn hệ thống.
+
+\subsection{Sự đánh đổi trong thiết kế công nghệ bộ nhớ}
+
+Một câu hỏi tự nhiên được đặt ra là liệu có thể chế tạo toàn bộ bộ nhớ chính bằng công nghệ tốc độ cao tương đương thanh ghi của CPU để xóa bỏ hoàn toàn nút thắt trên hay không. Thực tế thiết kế phần cứng cho thấy không tồn tại một công nghệ nhớ đơn lẻ nào có thể đồng thời thỏa mãn ba yêu cầu: \emph{tốc độ truy cập cực nhanh}, \emph{dung lượng lưu trữ lớn} và \emph{chi phí chế tạo thấp}. Hai công nghệ RAM phổ biến trong hệ thống máy tính là SRAM (\emph{Static RAM}) và DRAM (\emph{Dynamic RAM}) minh họa rõ nét sự đánh đổi này, như được tổng hợp trong Bảng~\ref{tab:ch1-sram-dram}.
+
+\begin{table}[htbp]
+  \centering
+  \caption{So sánh đặc điểm cơ bản giữa SRAM và DRAM trong thiết kế hệ thống nhớ}
+  \label{tab:ch1-sram-dram}
+  \small
+  \begin{tabularx}{\linewidth}{l >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X}
+    \toprule
+    \textbf{Tiêu chí} & \textbf{SRAM (Static RAM)} & \textbf{DRAM (Dynamic RAM)} \\
+    \midrule
+    Cấu tạo lưu trữ & Mạch khóa tĩnh (thường gồm 6 transistor cho mỗi bit), không cần làm tươi định kỳ & Một tụ điện và một transistor cho mỗi bit, phải làm tươi (\emph{refresh}) liên tục \\
+    Tốc độ truy cập & Độ trễ rất thấp, đáp ứng gần với tốc độ xử lý của CPU & Độ trễ cao hơn đáng kể so với SRAM và CPU \\
+    Mật độ và chi phí & Mật độ thấp, chiếm nhiều diện tích silicon và chi phí trên mỗi bit cao & Mật độ cao, phù hợp để mở rộng dung lượng lớn với chi phí thấp \\
+    Vai trò phổ biến & Bộ nhớ đệm (cache L1, L2, L3) dung lượng nhỏ đặt gần CPU & Bộ nhớ chính (\emph{main memory}) có dung lượng từ hàng GB trở lên \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Giải pháp phân cấp bộ nhớ}
+
+Để giải quyết mâu thuẫn giữa tốc độ, dung lượng và chi phí, các hệ thống máy tính hiện đại tổ chức bộ nhớ theo mô hình \textbf{phân cấp bộ nhớ} (\emph{Memory Hierarchy}). Thay vì dùng một khối nhớ đồng nhất, hệ thống ghép nối nhiều tầng nhớ có đặc tính bổ sung cho nhau: tầng càng gần CPU có dung lượng càng nhỏ nhưng tốc độ càng nhanh, trong khi tầng càng xa CPU có dung lượng càng lớn với chi phí trên mỗi bit càng thấp.
+
+Hiệu quả của mô hình này dựa trên thực tế rằng hầu hết các chương trình đều có tính cục bộ khi truy cập bộ nhớ: những dữ liệu vừa được sử dụng thường có xu hướng sớm được dùng lại (\emph{temporal locality}), và những ô nhớ nằm gần ô vừa truy cập cũng thường sớm được cần đến (\emph{spatial locality}). Nhờ giữ các khối dữ liệu thường xuyên sử dụng trong các cấp cache nhanh hơn (như L1 và L2), phần lớn yêu cầu của CPU được đáp ứng ngay ở tầng trên mà không cần phải truy cập xuống bộ nhớ chính.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[
+    node distance=0.85cm,
+    box/.style={
+      draw=black!70, rounded corners=2pt, thick,
+      minimum height=1.15cm, minimum width=2.4cm,
+      align=center, font=\small
+    },
+    arr/.style={<->, >=Stealth, thick, draw=black!75}
+  ]
+    \node[box, fill=gray!12] (cpu) {\textbf{CPU}\\(Testbench)};
+    \node[box, fill=blue!8, right=of cpu] (l1) {\textbf{Cache L1}\\Nhanh, dung lượng nhỏ};
+    \node[box, fill=cyan!10, right=of l1] (l2) {\textbf{Cache L2}\\Tầng trung gian};
+    \node[box, fill=orange!10, right=of l2] (ram) {\textbf{Main Memory}\\Dung lượng lớn};
+
+    \draw[arr] (cpu) -- (l1);
+    \draw[arr] (l1) -- (l2);
+    \draw[arr] (l2) -- (ram);
+  \end{tikzpicture}
+  \caption{Mô hình phân cấp bộ nhớ gồm CPU, hai cấp cache L1, L2 và bộ nhớ chính}
+  \label{fig:ch1-hierarchy}
+\end{figure}
+
+% =====================================================================
+\section{Động cơ thực hiện đề tài}
+\label{sec:ch1-dong-co}
+
+Trong khuôn khổ học phần Kiến trúc máy tính, các khái niệm về bộ nhớ đệm như ánh xạ kết hợp theo tập (\emph{set associative}), chia trường địa chỉ (\emph{tag}, \emph{index}, \emph{offset}), chính sách ghi trả (\emph{write-back}) hay thuật toán thay thế thường được tiếp cận dưới dạng lý thuyết và bài tập tính toán trên giấy. Cách tiếp cận này giúp nắm được nguyên lý tổng quát, song chưa phản ánh đầy đủ những thách thức kỹ thuật phát sinh khi các cấp nhớ thực sự phải phối hợp với nhau trong phần cứng. Chẳng hạn, khi vẽ sơ đồ một bộ cache trên lý thuyết, ít khi phải xử lý chi tiết việc bộ điều khiển chờ tín hiệu sẵn sàng từ cấp dưới ra sao, cách chốt địa chỉ trong suốt quá trình xử lý trượt (\emph{miss}), hay thứ tự thực hiện giữa thao tác ghi trả khối cũ và nạp khối mới.
+
+Chính nhu cầu chuyển hóa kiến thức lý thuyết thành một mô hình hoạt động được ở mức truyền thanh ghi (RTL) là động cơ chính thúc đẩy nhóm lựa chọn đề tài \textbf{Mô phỏng hệ thống cache đa cấp L1, L2 bằng Verilog}. Bên cạnh việc củng cố hiểu biết về ngôn ngữ mô tả phần cứng Verilog và quy trình kiểm thử bằng testbench, đề tài cho phép nhóm trực tiếp quan sát và giải quyết ba vấn đề cốt lõi của thiết kế hệ thống nhớ đa cấp:
+
+\begin{itemize}
+  \item \textbf{Sự khác biệt về đơn vị truy cập giữa các tầng:} Bộ xử lý thường thực hiện các phép đọc và ghi ở mức từng byte hoặc từng từ dữ liệu, trong khi để tận dụng tính cục bộ không gian và giảm số lần giao dịch, các cấp cache và bộ nhớ chính lại trao đổi dữ liệu theo từng khối (\emph{block}). Do đó, hệ thống cần xây dựng cơ chế đóng gói, tách chọn byte và giao thức bắt tay yêu cầu/phản hồi đồng bộ giữa các mô-đun.
+  \item \textbf{Vấn đề bảo toàn dữ liệu khi sử dụng chính sách ghi trả (\emph{write-back}):} Trong một hệ thống cache nhiều cấp dùng chính sách \emph{write-back}, khi CPU ghi giá trị mới vào cache L1, dữ liệu cập nhật chỉ được lưu tại L1 còn L2 và bộ nhớ chính vẫn tạm thời giữ giá trị cũ. Khi khối chứa dữ liệu đã bị sửa đổi (\emph{dirty}) buộc phải rời khỏi L1 để nhường chỗ cho khối mới, hệ thống phải ghi trả chính xác khối đó xuống L2; tương tự, khi khối \emph{dirty} tiếp tục bị thay thế ở L2, dữ liệu phải được đẩy về bộ nhớ chính. Bất kỳ sai sót nào trong việc quản lý cờ \emph{dirty} hoặc thứ tự ghi trả đều dẫn đến mất dữ liệu hoặc đọc sai giá trị.
+  \item \textbf{Quản lý không gian lưu trữ giới hạn và thuật toán thay thế:} Với mỗi tập chỉ có số đường (\emph{way}) hữu hạn, bộ điều khiển phải phân biệt rõ giữa việc ưu tiên điền vào các dòng chưa hợp lệ (\emph{invalid}) và việc chọn một dòng nạn nhân (\emph{victim}) để thay thế khi tập đã đầy. Việc cập nhật chính xác thẻ địa chỉ (\emph{tag}), bit hợp lệ (\emph{valid}), bit sửa đổi (\emph{dirty}) và bit thay thế LRU theo đúng chu kỳ xung nhịp là yếu tố quyết định tính đúng đắn của toàn bộ hệ thống.
+\end{itemize}
+
+Ngoài ra, việc lựa chọn mô phỏng hệ thống trên máy tính bằng các công cụ mã nguồn mở (Icarus Verilog và GTKWave) giúp nhóm chủ động xây dựng các kịch bản kiểm thử biên, dễ dàng soi chi tiết từng tín hiệu điều khiển theo thời gian trên dạng sóng (\emph{waveform}), từ đó rút ra nhận định chính xác về hành vi của từng cấp bộ nhớ.
+
+% =====================================================================
+\section{Mục tiêu và bài toán đặt ra}
+\label{sec:ch1-muc-tieu}
+
+\subsection{Phát biểu bài toán}
+
+Đề tài đặt ra bài toán thiết kế và mô phỏng một hệ thống bộ nhớ phân cấp hai cấp gồm bộ xử lý giả lập, cache L1, cache L2 và bộ nhớ chính như minh họa ở Hình~\ref{fig:ch1-hierarchy}. Trong đó, bộ xử lý giả lập được hiện thực bằng testbench để phát các yêu cầu đọc và ghi \emph{từng byte} trên không gian địa chỉ 8-bit (tương ứng 256 byte, chia thành 64 khối kích thước 4 byte). Ba tầng nhớ phía dưới gồm cache L1 (16 dòng, tổ chức 2-way set associative với 8 tập), cache L2 (32 dòng, tổ chức 2-way set associative với 16 tập) và bộ nhớ chính (64 khối 4 byte) trao đổi với nhau theo đơn vị khối 32 bit.
+
+Điểm trọng tâm của bài toán là bảo đảm tính nhất quán dữ liệu theo góc nhìn của bộ xử lý: sau mọi chuỗi thao tác đọc và ghi bất kỳ, giá trị trả về cho CPU luôn phải trùng khớp với giá trị được lưu trong mô hình bộ nhớ tham chiếu, kể cả trong các tình huống phức tạp như trượt liên tiếp cả L1 lẫn L2, thay thế khối \emph{dirty} dây chuyền từ L1 xuống L2 rồi từ L2 về bộ nhớ chính, và đọc lại dữ liệu cũ sau khi khối đã bị loại bỏ khỏi cả hai cấp cache.
+
+\subsection{Mục tiêu thực hiện}
+
+Để giải quyết bài toán nêu trên, đề tài hướng tới bốn mục tiêu cụ thể sau đây:
+
+\begin{enumerate}
+  \item \textbf{Thiết kế và hiện thực hóa các mô-đun RTL bằng Verilog:} Xây dựng hoàn chỉnh mã nguồn cho ba tầng nhớ gồm \texttt{l1\_cache}, \texttt{l2\_cache}, \texttt{main\_memory} và mô-đun tích hợp \texttt{cache\_hierarchy}. Trong đó, mô-đun bộ nhớ chính cần đáp ứng giao thức bắt tay đồng bộ (\texttt{req\_valid}, \texttt{req\_ready}, \texttt{resp\_valid}) với trạng thái bận rõ ràng và độ trễ cố định nhằm tạo nền tảng tin cậy cho hai cấp cache phía trên.
+  \item \textbf{Xây dựng cơ chế điều khiển xử lý đầy đủ các tình huống hit, miss và thay thế:} Thiết kế máy trạng thái hữu hạn (FSM) cho cả L1 và L2 theo cấu trúc 2-way set associative, có khả năng phát hiện chính xác trúng/trượt, nạp khối mới từ cấp dưới, ưu tiên sử dụng \emph{way} chưa hợp lệ và áp dụng thuật toán thay thế 1-bit LRU trên mỗi tập khi tập đã đầy.
+  \item \textbf{Đảm bảo tính đúng đắn của chính sách ghi trả và ghi cấp phát:} Hiện thực chính sách \emph{write-back} tại cả L1 và L2 kết hợp với \emph{write-allocate} tại L1, bảo đảm mọi khối đã sửa đổi (\emph{dirty}) luôn được ghi trả xuống cấp kế cận trước khi bị ghi đè.
+  \item \textbf{Kiểm chứng toàn diện thông qua mô phỏng và phân tích dạng sóng:} Xây dựng bộ testbench gồm tám kịch bản kiểm thử có kiểm soát, đặc biệt tập trung vào chuỗi kiểm chứng trọng tâm (\emph{ghi dữ liệu mới $\rightarrow$ gây thay thế khối ở L1 và L2 $\rightarrow$ đọc lại và đối chiếu với mô hình tham chiếu}). Kết hợp phân tích dạng sóng trên GTKWave và thống kê số lượng giao dịch giữa các cấp để xác nhận hoạt động đúng của toàn hệ thống.
+\end{enumerate}
+
+Cần lưu ý rằng trong phạm vi của học phần, mô hình được xây dựng nhằm kiểm chứng \emph{tính đúng về chức năng} của hệ thống cache đa cấp ở đơn bộ xử lý, không mô phỏng pipeline thực của CPU, giao thức nhất quán cache đa lõi hay độ trễ vật lý của SRAM/DRAM, và không đặt mục tiêu tổng hợp lên FPGA/ASIC. Các giới hạn và giả định chi tiết của mô hình sẽ được cụ thể hóa trong Chương~\ref{ch3}.
+
+\subsection{Cấu trúc của báo cáo}
+
+Để trình bày quá trình nghiên cứu, thiết kế và kiểm chứng một cách mạch lạc, phần còn lại của báo cáo được tổ chức thành bốn chương tiếp theo:
+
+\begin{itemize}
+  \item \textbf{Chương~\ref{ch2} -- Cơ sở lý thuyết:} Hệ thống hóa các kiến thức nền tảng về phân cấp bộ nhớ, hiện tượng \emph{cache hit/miss}, nguyên lý cục bộ theo thời gian và không gian, cấu trúc địa chỉ (\emph{tag}, \emph{index}, \emph{offset}) trong ánh xạ kết hợp theo tập, chính sách \emph{write-back}/\emph{write-allocate} và thuật toán thay thế Pseudo-LRU.
+  \item \textbf{Chương~\ref{ch3} -- Phạm vi và kiến trúc hệ thống:} Xác định rõ phạm vi thiết kế, các giả định của mô hình, bảng đặc tả thông số chi tiết của L1, L2 và bộ nhớ chính, cách phân tích địa chỉ tại từng cấp nhớ, sơ đồ kết nối tổng thể và tổ chức các trường của một dòng cache.
+  \item \textbf{Chương~\ref{ch4} -- Thiết kế và hiện thực hệ thống bằng Verilog:} Trình bày chi tiết kiến trúc các mô-đun phần cứng (\texttt{main\_memory}, \texttt{l1\_cache}, \texttt{l2\_cache}, \texttt{cache\_hierarchy}), giao thức giao tiếp yêu cầu/phản hồi, máy trạng thái hữu hạn điều khiển L1 và L2 cùng quy trình xử lý các thao tác đọc, ghi, trúng, trượt và ghi trả.
+  \item \textbf{Chương~\ref{ch5} -- Mô phỏng và kết quả kiểm thử:} Mô tả môi trường và phương pháp kiểm thử, trình bày các kịch bản kiểm thử cùng kết quả mô phỏng, phân tích dạng sóng các tình huống tiêu biểu và thống kê số lượng giao dịch phát sinh giữa CPU, L1, L2 và bộ nhớ chính.
+\end{itemize}
