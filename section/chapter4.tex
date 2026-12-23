@@ -1,3 +1,187 @@
 % !TeX root = ../main.tex
 \chapter{Thiết kế và hiện thực hệ thống bằng Verilog}
 \label{ch4}
+
+\section{Cấu trúc phân cấp và các mô-đun}
+Hệ thống bộ nhớ đệm hai cấp được hiện thực bằng ngôn ngữ mô tả phần cứng Verilog theo cấu trúc phân cấp gồm bốn thành phần chính kết nối nối tiếp nhau:
+\[
+\text{CPU giả lập (testbench)} \leftrightarrow \text{Cache L1} \leftrightarrow \text{Cache L2} \leftrightarrow \text{Main Memory (RAM)}
+\]
+Vai trò cụ thể của từng mô-đun trong hệ thống như sau:
+\begin{itemize}
+    \item \textbf{CPU giả lập (testbench):} Đóng vai trò phát các yêu cầu đọc và ghi theo từng byte (8 bit), đồng thời kiểm tra tính đúng đắn của dữ liệu phản hồi.
+    \item \textbf{Cache L1 (\texttt{l1\_cache.v}):} Tổ chức gồm 8 tập, 2-way set associative. L1 tiếp nhận trực tiếp địa chỉ byte từ CPU, tra cứu tag, trích xuất hoặc cập nhật byte theo trường offset và xử lý cấp phát, thay thế dòng.
+    \item \textbf{Cache L2 (\texttt{l2\_cache.v}):} Tổ chức gồm 16 tập, 2-way set associative. L2 tiếp nhận các yêu cầu đọc hoặc ghi trả theo đơn vị khối 4 byte từ L1; khi đọc miss sẽ truy cập RAM để nạp khối, và khi thay thế khối dirty sẽ thực hiện ghi trả xuống RAM.
+    \item \textbf{Main Memory (\texttt{main\_memory.v}):} Mô hình bộ nhớ chính gồm 64 khối, thực hiện thao tác đọc hoặc ghi trọn vẹn một khối dữ liệu 4 byte theo địa chỉ khối 6 bit.
+    \item \textbf{Top-level (\texttt{cache\_hierarchy.v}):} Ghép nối các giao diện truyền thông giữa CPU, L1, L2 và RAM thành một hệ thống hoàn chỉnh.
+\end{itemize}
+
+\section{Tổ chức cache và phân tách địa chỉ}
+Trong mô hình mô phỏng, địa chỉ byte từ CPU có độ rộng 8 bit và kích thước mỗi khối dữ liệu là 4 byte (32 bit). Tổng dung lượng dữ liệu của L1 là $8 \times 2 \times 4 = 64$ byte, L2 là $16 \times 2 \times 4 = 128$ byte và RAM là $64 \times 4 = 256$ byte.
+
+Địa chỉ byte 8 bit được phân tách thành các trường bit phục vụ tra cứu tại hai tầng cache như trình bày trong Bảng~\ref{tab:addr_split}.
+
+\begin{table}[h!]
+\centering
+\caption{Phân tách trường địa chỉ tại Cache L1 và Cache L2}
+\label{tab:addr_split}
+\begin{tabular}{|l|c|c|c|c|}
+\hline
+\textbf{Tầng cache} & \textbf{Độ rộng địa chỉ nhận} & \textbf{Tag} & \textbf{Index} & \textbf{Offset} \\
+\hline
+Cache L1 (8 tập) & 8 bit (địa chỉ byte) & 3 bit & 3 bit & 2 bit \\
+\hline
+Cache L2 (16 tập) & 6 bit (địa chỉ khối) & 2 bit & 4 bit & Không sử dụng \\
+\hline
+\end{tabular}
+\end{table}
+
+Cơ chế sử dụng các trường địa chỉ và lưu trữ metadata:
+\begin{itemize}
+    \item Trường \textbf{Offset} (2 bit) chọn một trong bốn byte của khối tại L1; trường \textbf{Index} chọn tập cần tra cứu; trường \textbf{Tag} dùng để so khớp với tag lưu ở hai way trong tập.
+    \item \textbf{Địa chỉ khối} (6 bit) gửi từ L1 xuống L2 và từ L2 xuống RAM được tạo bằng cách bỏ đi 2 bit Offset. Khi CPU ghi một byte tại L1, 3 byte còn lại trong cùng khối phải được giữ nguyên vẹn.
+    \item Mỗi dòng cache lưu trữ khối dữ liệu 32 bit, trường tag, bit \texttt{valid} và bit \texttt{dirty}. Ngoài ra, mỗi tập có 1 bit \texttt{LRU} để lựa chọn khối nạn nhân khi cả hai way trong tập đều hợp lệ.
+\end{itemize}
+
+\section{Giao thức yêu cầu -- phản hồi giữa các tầng}
+Tất cả các giao diện kết nối giữa các tầng trong hệ thống đều tuân theo cơ chế bắt tay đồng bộ (\textit{handshake}) dạng yêu cầu -- phản hồi, được tóm tắt tại Bảng~\ref{tab:protocol}.
+
+\begin{table}[h!]
+\centering
+\caption{Đặc tả giao thức yêu cầu -- phản hồi giữa các tầng nhớ}
+\label{tab:protocol}
+\begin{tabular}{|l|p{5.5cm}|p{6cm}|}
+\hline
+\textbf{Giao diện} & \textbf{Tín hiệu yêu cầu} & \textbf{Cơ chế tiếp nhận và hoàn tất} \\
+\hline
+CPU $\rightarrow$ L1 & \texttt{cpu\_req\_valid}, \texttt{cpu\_req\_ready}, địa chỉ byte 8 bit, \texttt{cpu\_we}, \texttt{cpu\_wdata} (8 bit) & L1 nhận yêu cầu tại cạnh lên xung nhịp khi \texttt{valid} và \texttt{ready} cùng bằng 1; trả \texttt{cpu\_resp\_valid} và dữ liệu đọc 8 bit (\texttt{cpu\_rdata}). \\
+\hline
+L1 $\rightarrow$ L2 & \texttt{l2\_req\_valid}, \texttt{l2\_req\_ready}, địa chỉ khối 6 bit, cờ đọc/ghi và dữ liệu khối 32 bit khi ghi trả & Bắt tay \texttt{valid}/\texttt{ready} để nhận yêu cầu; \texttt{l2\_resp\_valid} báo hoàn tất đọc/ghi; thao tác đọc trả nguyên khối 32 bit. \\
+\hline
+L2 $\rightarrow$ RAM & \texttt{mem\_req\_valid}, \texttt{mem\_req\_ready}, địa chỉ khối 6 bit, cờ đọc/ghi và dữ liệu khối 32 bit khi ghi & Bắt tay \texttt{valid}/\texttt{ready} để nhận yêu cầu; \texttt{mem\_resp\_valid} báo hoàn tất đọc/ghi khối 32 bit. \\
+\hline
+\end{tabular}
+\end{table}
+
+\textbf{Nguyên tắc bắt tay:} Yêu cầu chỉ được chốt tại cạnh lên xung nhịp khi cả \texttt{req\_valid} và \texttt{req\_ready} cùng ở mức 1. Tín hiệu \texttt{resp\_valid} dùng để báo hoàn tất cho cả thao tác đọc và ghi (không sử dụng tín hiệu \texttt{resp\_ready}). Dữ liệu phản hồi chỉ có ý nghĩa đối với thao tác đọc.
+
+\section{Máy trạng thái hữu hạn (FSM) điều khiển Cache L1}
+
+\subsection{Danh sách các trạng thái của L1}
+Trong file \texttt{l1\_cache.v}, bộ điều khiển L1 được hiện thực bằng thanh ghi trạng thái \texttt{state} rộng 3 bit gồm 8 trạng thái tường minh (Bảng~\ref{tab:fsm_l1}). Thiết kế này xử lý cache hit ngay tại trạng thái \texttt{LOOKUP} và xử lý yêu cầu miss ngay tại trạng thái \texttt{INSTALL} mà không cần quay vòng lại \texttt{LOOKUP}.
+
+\begin{table}[h!]
+\centering
+\caption{Bảng mô tả các trạng thái của FSM điều khiển Cache L1}
+\label{tab:fsm_l1}
+\begin{tabular}{|c|l|p{9.5cm}|}
+\hline
+\textbf{Mã} & \textbf{Trạng thái} & \textbf{Chức năng chính} \\
+\hline
+0 & \texttt{IDLE} & Chờ và chốt yêu cầu từ CPU khi bắt tay thành công. \\
+\hline
+1 & \texttt{LOOKUP} & Tra cứu đồng thời tag/valid của 2 way; xử lý ngay nếu hit hoặc chọn nạn nhân nếu miss. \\
+\hline
+2 & \texttt{EVICT\_REQ} & Gửi yêu cầu ghi trả khối dirty xuống L2 và chờ L2 chấp nhận. \\
+\hline
+3 & \texttt{EVICT\_WAIT} & Chờ L2 phát tín hiệu hoàn tất giao dịch ghi trả. \\
+\hline
+4 & \texttt{FETCH\_REQ} & Gửi yêu cầu đọc nguyên khối mới từ L2 và chờ L2 chấp nhận. \\
+\hline
+5 & \texttt{FETCH\_WAIT} & Chờ dữ liệu khối từ L2 trả về và lưu tạm vào \texttt{fill\_buffer}. \\
+\hline
+6 & \texttt{INSTALL} & Cài khối vào cache, xử lý đọc/ghi byte theo yêu cầu gốc và cập nhật \texttt{V}, \texttt{D}, \texttt{LRU}. \\
+\hline
+7 & \texttt{RESPOND} & Phát xung phản hồi \texttt{cpu\_resp\_valid} cho CPU và quay về \texttt{IDLE}. \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{Quy luật chuyển trạng thái của L1}
+Luồng chuyển trạng thái của FSM L1 tuân theo quy ước chung: các trạng thái \texttt{*\_REQ} giữ nguyên cho đến khi tầng dưới báo \texttt{l2\_req\_ready = 1}, còn các trạng thái \texttt{*\_WAIT} giữ nguyên cho đến khi nhận được \texttt{l2\_resp\_valid = 1}. Khi tín hiệu reset tích cực, FSM luôn được đưa về \texttt{IDLE}.
+\begin{itemize}
+    \item \textbf{Từ \texttt{IDLE}:} Khi bắt tay thành công với CPU, chốt thông tin yêu cầu và chuyển sang \texttt{LOOKUP}.
+    \item \textbf{Từ \texttt{LOOKUP} (nhánh Hit):} Xử lý đọc/ghi byte trực tiếp, cập nhật LRU và chuyển thẳng sang \texttt{RESPOND}.
+    \item \textbf{Từ \texttt{LOOKUP} (nhánh Miss, không cần ghi trả):} Nếu way nạn nhân trống hoặc sạch ($\text{dirty} = 0$), chuyển thẳng sang \texttt{FETCH\_REQ} $\rightarrow$ \texttt{FETCH\_WAIT} $\rightarrow$ \texttt{INSTALL} $\rightarrow$ \texttt{RESPOND}.
+    \item \textbf{Từ \texttt{LOOKUP} (nhánh Miss, nạn nhân hợp lệ và dirty):} Chuyển sang \texttt{EVICT\_REQ} $\rightarrow$ \texttt{EVICT\_WAIT}; sau khi nhận \texttt{l2\_resp\_valid} mới chuyển sang \texttt{FETCH\_REQ} để nạp khối mới.
+    \item \textbf{Từ \texttt{RESPOND}:} Hoàn tất phản hồi và quay về \texttt{IDLE}.
+\end{itemize}
+
+\section{Máy trạng thái hữu hạn (FSM) điều khiển Cache L2}
+
+\subsection{Danh sách các trạng thái của L2}
+Trong file \texttt{l2\_cache.v}, bộ điều khiển L2 sử dụng thanh ghi \texttt{state} rộng 4 bit gồm 9 trạng thái (Bảng~\ref{tab:fsm_l2}). Điểm khác biệt quan trọng của L2 so với L1 là khi nhận yêu cầu ghi trả (write-back) từ L1 mà bị miss tại L2, vì L1 đã gửi xuống trọn vẹn 4 byte của khối nên L2 có thể cài trực tiếp khối này vào cache ở trạng thái \texttt{INSTALL\_WRITE} mà không cần đọc khối cũ từ RAM.
+
+\begin{table}[h!]
+\centering
+\caption{Bảng mô tả các trạng thái của FSM điều khiển Cache L2}
+\label{tab:fsm_l2}
+\begin{tabular}{|c|l|p{9.2cm}|}
+\hline
+\textbf{Mã} & \textbf{Trạng thái} & \textbf{Chức năng chính} \\
+\hline
+0 & \texttt{IDLE} & Chờ và chốt yêu cầu đọc hoặc ghi trả nguyên khối từ L1. \\
+\hline
+1 & \texttt{LOOKUP} & Tra cứu tag/valid của 2 way; xử lý nếu hit hoặc chọn nạn nhân nếu miss. \\
+\hline
+2 & \texttt{EVICT\_REQ} & Gửi yêu cầu ghi trả khối dirty xuống RAM và chờ RAM chấp nhận. \\
+\hline
+3 & \texttt{EVICT\_WAIT} & Chờ RAM báo hoàn tất giao dịch ghi trả. \\
+\hline
+4 & \texttt{READ\_REQ} & Gửi yêu cầu đọc nguyên khối từ RAM và chờ RAM chấp nhận. \\
+\hline
+5 & \texttt{READ\_WAIT} & Chờ dữ liệu từ RAM trả về và lưu tạm vào \texttt{read\_buffer}. \\
+\hline
+6 & \texttt{INSTALL\_READ} & Cài khối vừa đọc từ RAM vào way đích với $V = 1, D = 0$; cập nhật LRU. \\
+\hline
+7 & \texttt{INSTALL\_WRITE} & Cài trực tiếp khối L1 ghi trả vào way đích với $V = 1, D = 1$; cập nhật LRU. \\
+\hline
+8 & \texttt{RESPOND} & Phát phản hồi \texttt{l2\_resp\_valid} cho L1 và quay về \texttt{IDLE}. \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{Quy luật chuyển trạng thái của L2}
+Các nhánh chuyển trạng thái từ \texttt{LOOKUP} và \texttt{EVICT\_WAIT} trong L2 phụ thuộc vào cờ loại yêu cầu đã chốt (\texttt{req\_write\_reg}):
+\begin{itemize}
+    \item \textbf{Nhánh Hit:} Từ \texttt{LOOKUP} chuyển thẳng sang \texttt{RESPOND}.
+    \item \textbf{Nhánh Miss, nạn nhân sạch:} Nếu là yêu cầu ghi trả từ L1, chuyển thẳng sang \texttt{INSTALL\_WRITE} $\rightarrow$ \texttt{RESPOND}. Nếu là yêu cầu đọc, chuyển sang \texttt{READ\_REQ} $\rightarrow$ \texttt{READ\_WAIT} $\rightarrow$ \texttt{INSTALL\_READ} $\rightarrow$ \texttt{RESPOND}.
+    \item \textbf{Nhánh Miss, nạn nhân hợp lệ và dirty:} Chuyển sang \texttt{EVICT\_REQ} (chờ \texttt{mem\_req\_ready}) $\rightarrow$ \texttt{EVICT\_WAIT} (chờ \texttt{mem\_resp\_valid}). Sau khi ghi trả xuống RAM hoàn tất, FSM rẽ nhánh theo \texttt{req\_write\_reg}: nếu là ghi thì sang \texttt{INSTALL\_WRITE}, nếu là đọc thì sang \texttt{READ\_REQ}.
+\end{itemize}
+
+\section{Quy trình Read/Write và cơ chế thay thế bảo toàn dữ liệu}
+
+\subsection{Quy trình Read và Write khi Hit/Miss}
+Sự phối hợp giữa hai tầng L1 và L2 trong các thao tác đọc và ghi diễn ra như sau:
+\begin{itemize}
+    \item \textbf{Thao tác Read:}
+    \begin{enumerate}
+        \item L1 tra cứu tập và so khớp tag. Nếu hit ($\text{valid} = 1$ và tag khớp), chọn byte theo offset và phản hồi ngay cho CPU.
+        \item Nếu L1 miss, L1 chọn nạn nhân, ghi trả xuống L2 nếu dirty và chờ L2 hoàn tất, sau đó gửi yêu cầu đọc khối tới L2.
+        \item Nếu L2 hit, L2 trả ngay khối 32 bit lên L1 mà không cần truy cập RAM. Nếu L2 miss, L2 thực hiện thay thế (ghi trả dirty nếu cần), đọc khối từ RAM rồi trả lên L1.
+        \item L1 thực hiện trạng thái \texttt{INSTALL} để cài khối, chọn byte theo offset rồi chuyển sang \texttt{RESPOND}.
+    \end{enumerate}
+    \item \textbf{Thao tác Write:}
+    \begin{enumerate}
+        \item Nếu L1 hit: L1 sửa đúng byte được chọn theo offset, giữ nguyên 3 byte còn lại, đặt $\text{dirty} = 1$ và phản hồi CPU.
+        \item Nếu L1 miss: theo chính sách \textit{write-allocate}, L1 trước tiên nạp trọn vẹn khối từ tầng dưới tương tự như một thao tác read miss.
+        \item Tại trạng thái \texttt{INSTALL}, L1 sửa byte đích trong khối vừa nạp và đặt $\text{dirty} = 1$; tại thời điểm này dữ liệu mới chưa được ghi xuống RAM.
+    \end{enumerate}
+\end{itemize}
+
+\subsection{Cơ chế thay thế và ghi trả bảo toàn dữ liệu}
+Để đảm bảo tính nhất quán dữ liệu qua các lần thay thế dòng, cả L1 và L2 đều áp dụng quy trình bốn bước nghiêm ngặt:
+\begin{enumerate}
+    \item Khi xảy ra miss, bộ điều khiển luôn ưu tiên chọn way chưa hợp lệ ($\text{valid} = 0$); chỉ khi cả hai way đều đang chứa dữ liệu hợp lệ mới chọn way được bit LRU chỉ tới.
+    \item Nếu dòng nạn nhân có $\text{dirty} = 0$, cache bỏ qua dòng cũ và nạp trực tiếp khối mới. Nếu $\text{dirty} = 1$, cache bắt buộc ghi trả toàn bộ khối xuống cấp dưới trước khi thay thế.
+    \item Đường đi bảo toàn khối bẩn tuân theo thứ tự $\text{L1} \rightarrow \text{L2} \rightarrow \text{RAM}$: L1 ghi trả khối bẩn xuống L2; nếu thao tác này buộc L2 phải thay thế một dòng dirty khác, L2 tiếp tục ghi trả dòng đó xuống RAM trước khi cài khối mới.
+    \item Nhờ trạng thái \texttt{EVICT\_WAIT}, bộ điều khiển luôn đợi tín hiệu \texttt{resp\_valid} xác nhận giao dịch ghi trả đã hoàn tất hoàn toàn rồi mới thực hiện đọc hoặc cài khối mới, tránh mọi nguy cơ ghi đè làm mất dữ liệu.
+\end{enumerate}
+
+\section{Hiện thực Main Memory}
+Mô-đun bộ nhớ chính trong \texttt{main\_memory.v} được xây dựng gọn nhẹ nhằm phục vụ kiểm chứng chức năng ở mức khối:
+\begin{itemize}
+    \item \textbf{Cấu trúc lưu trữ:} Khai báo mảng thanh ghi \texttt{mem [0:MEM\_BLOCKS-1]} với cấu hình mặc định 64 khối $\times$ 32 bit (tương đương 256 byte), hỗ trợ đọc và ghi nguyên khối theo địa chỉ khối 6 bit.
+    \item \textbf{Cơ chế điều khiển:} Sử dụng một thanh ghi 1 bit \texttt{busy} với tín hiệu sẵn sàng \texttt{req\_ready = rst\_n \&\& (\textasciitilde busy)}. Khi ở pha sẵn sàng (\texttt{busy = 0}) và bắt tay thành công, RAM thực hiện đọc/ghi khối và chuyển sang pha đang bận (\texttt{busy = 1}); tại cạnh lên xung nhịp kế tiếp, RAM phát xung \texttt{resp\_valid = 1} và trở lại pha sẵn sàng.
+    \item \textbf{Khởi tạo và Reset:} Nội dung mảng \texttt{mem} được khởi tạo sẵn từ testbench (mỗi byte có giá trị ban đầu bằng chính địa chỉ của nó). Tín hiệu reset chỉ đặt lại bit \texttt{busy}, tín hiệu phản hồi và dữ liệu phản hồi mà không xóa nội dung mảng \texttt{mem}. Độ trễ 1 chu kỳ trong mô hình chỉ nhằm kiểm chứng chức năng, không đại diện cho độ trễ vật lý của DRAM thực tế.
+\end{itemize}

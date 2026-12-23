@@ -1,3 +1,569 @@
 % !TeX root = ../main.tex
 \chapter{Cơ sở lý thuyết}
 \label{ch2}
+
+Chương này trình bày các khái niệm được dùng trong những chương sau. Nội dung đi
+từ lý do bộ nhớ được chia thành nhiều cấp, cách cache tìm một khối dữ liệu, cách
+xử lý thao tác ghi, đến cách chọn khối bị thay thế. Trong từng phần, nhóm liên hệ
+ngắn gọn với mô hình L1--L2 của đề tài. Phần lý thuyết
+dựa chủ yếu trên ba giáo trình được liệt kê ở phần Tài liệu tham khảo.
+
+\section{Phân cấp bộ nhớ}
+\label{ch2:phan-cap}
+
+\subsection{Ý tưởng phân cấp}
+
+Một bộ nhớ lý tưởng cần nhanh, có dung lượng lớn và rẻ. Trên thực tế, không có công
+nghệ nào đáp ứng cùng lúc cả ba yêu cầu này. SRAM thường dùng sáu transistor cho mỗi bit
+nên nhanh nhưng tốn diện tích và đắt. DRAM chỉ dùng một transistor và một tụ điện
+cho mỗi bit nên có mật độ cao và rẻ hơn, đổi lại tốc độ chậm hơn và phải làm tươi
+định kỳ. Bộ nhớ flash và đĩa từ còn rẻ hơn nữa nhưng có độ trễ rất lớn.
+
+Vì vậy, máy tính tổ chức bộ nhớ thành nhiều tầng như Hình~\ref{ch2:kim-tu-thap}. Tầng
+càng gần bộ xử lý càng nhỏ và nhanh, tầng càng xa càng lớn và chậm. Tầng trên giữ
+một phần dữ liệu đang được dùng để bộ xử lý không phải truy cập tầng dưới mỗi lần
+cần dữ liệu. Nếu phần lớn truy cập được đáp ứng ở tầng trên, hệ thống có dung lượng
+của tầng dưới với thời gian truy cập trung bình gần bằng tầng trên.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[every node/.style={font=\small}]
+    \foreach \k/\col/\txt in {0/gray!10/{SSD, HDD},
+                              1/gray!25/Bộ nhớ chính (DRAM),
+                              2/blue!15/Cache L2 (SRAM),
+                              3/blue!30/Cache L1 (SRAM),
+                              4/blue!45/Thanh ghi} {
+      \draw[fill=\col] (0.75*\k,0.9*\k) -- (10-0.75*\k,0.9*\k)
+        -- (10-0.75*\k-0.75,0.9*\k+0.9) -- (0.75*\k+0.75,0.9*\k+0.9) -- cycle;
+      \node at (5,0.9*\k+0.45) {\txt};
+    }
+    \draw[-{Stealth},thick] (-0.6,0) -- (-0.6,4.5)
+      node[midway,left,align=right] {Nhanh hơn,\\đắt hơn\\trên mỗi bit};
+    \draw[-{Stealth},thick] (10.6,4.5) -- (10.6,0)
+      node[midway,right,align=left] {Lớn hơn,\\chậm hơn};
+  \end{tikzpicture}
+  \caption{Các tầng trong phân cấp bộ nhớ}
+  \label{ch2:kim-tu-thap}
+\end{figure}
+
+Bảng~\ref{ch2:thong-so} cho thấy mức chênh lệch giữa các tầng. Đây là các giá trị
+điển hình dùng để minh họa, thay đổi theo kiến trúc và công nghệ chế tạo, và không phải
+thông số của mô hình Verilog trong báo cáo.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Dung lượng và độ trễ điển hình của các tầng nhớ}
+  \label{ch2:thong-so}
+  \begin{tabular}{llll}
+    \toprule
+    \textbf{Tầng} & \textbf{Công nghệ} & \textbf{Dung lượng} & \textbf{Độ trễ} \\
+    \midrule
+    Thanh ghi    & Flip-flop & Vài trăm byte  & Dưới 1 ns \\
+    Cache L1     & SRAM      & 32--64 KB      & Khoảng 1 ns \\
+    Cache L2     & SRAM      & 256 KB--2 MB   & Khoảng 3--5 ns \\
+    Bộ nhớ chính & DRAM      & 8--64 GB       & 50--100 ns \\
+    SSD          & Flash     & 0,5--4 TB      & Khoảng 100 $\mu$s \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Theo bảng này, một lần truy cập DRAM lâu hơn một lần truy cập L1 khoảng 50 đến 100
+lần. Nếu lệnh nào cũng phải chờ DRAM, bộ xử lý sẽ đình trệ (\textit{stall}) trong
+phần lớn thời gian. Cache được đặt giữa bộ xử lý và bộ nhớ chính để thu hẹp khoảng
+cách đó.
+
+\subsection{Khối dữ liệu và quan hệ giữa các cấp cache}
+
+Các cấp cache trao đổi dữ liệu theo \textbf{khối} (\textit{block}), tức một nhóm
+byte có địa chỉ liên tiếp. Vị trí trong cache dùng để chứa một khối cùng các bit quản
+lý của nó được gọi là \textbf{dòng cache} (\textit{cache line}).
+
+Khi có nhiều cấp cache, một khối có thể nằm ở một hoặc nhiều cấp tùy chính sách:
+
+\begin{itemize}
+  \item \textbf{Bao hàm} (\textit{inclusive}): mọi khối có trong L1 cũng phải có trong L2.
+  \item \textbf{Loại trừ} (\textit{exclusive}): một khối không đồng thời nằm ở cả L1 và L2.
+  \item \textbf{Không ràng buộc} (\textit{non-inclusive non-exclusive}, NINE): khối trong L1
+        có thể có hoặc không có trong L2.
+\end{itemize}
+
+Mô hình của nhóm thuộc loại thứ ba. Khi L1 lấy khối qua L2, cả hai cấp đều giữ khối
+đó. Tuy nhiên, khi L2 thay thế một khối, L2 không yêu cầu L1 bỏ bản sao tương ứng,
+nên về sau khối có thể chỉ còn ở L1.
+
+\subsection{Thời gian truy cập trung bình}
+\label{ch2:amat}
+
+Hiệu quả của một cấp cache được mô tả bằng ba đại lượng. \textbf{Hit time} là thời
+gian truy cập khi dữ liệu có sẵn trong cache. \textbf{Miss rate} là tỉ lệ truy cập
+không tìm thấy dữ liệu trong cache. \textbf{Miss penalty} là thời gian phải thêm để
+lấy khối từ tầng dưới. Từ đó, thời gian truy cập bộ nhớ trung bình
+(\textit{Average Memory Access Time}, AMAT) là
+\begin{equation}
+  \text{AMAT} = \text{Hit time} + \text{Miss rate} \times \text{Miss penalty}.
+  \label{ch2:eq-amat}
+\end{equation}
+
+Với hai cấp cache, miss penalty của L1 chính là thời gian trung bình để L2 đáp ứng
+yêu cầu. Thay vào công thức~\eqref{ch2:eq-amat}, ta có
+\begin{equation}
+  \text{AMAT} = T_{L1} + m_{L1}\left(T_{L2} + m_{L2}\,T_{\text{MEM}}\right),
+  \label{ch2:eq-amat2}
+\end{equation}
+trong đó $T_{L1}$, $T_{L2}$ là hit time của hai cấp, $T_{\text{MEM}}$ là thời gian
+truy cập bộ nhớ chính, còn $m_{L1}$, $m_{L2}$ là miss rate. Cần lưu ý rằng $m_{L2}$ là miss
+rate \textit{cục bộ}, tính trên số yêu cầu đến L2. Nếu tính trên mọi truy cập của bộ
+xử lý, tỉ lệ phải xuống bộ nhớ chính là $m_{L1}\times m_{L2}$. Công thức này là mô
+hình đơn giản, chưa tính riêng thời gian ghi trả các khối đã sửa.
+
+\textbf{Ví dụ.} Giả sử $T_{L1}=1$, $T_{L2}=10$, $T_{\text{MEM}}=100$ chu kỳ,
+$m_{L1}=5\%$ và $m_{L2}=20\%$. Khi chỉ có L1,
+\[
+  \text{AMAT} = 1 + 0{,}05 \times 100 = 6 \text{ chu kỳ}.
+\]
+Khi có thêm L2,
+\[
+  \text{AMAT} = 1 + 0{,}05\,(10 + 0{,}2 \times 100) = 2{,}5 \text{ chu kỳ}.
+\]
+Miss penalty của L1 giảm từ 100 xuống 30 chu kỳ, nhờ đó AMAT giảm 2,4 lần. Chỉ
+$5\% \times 20\% = 1\%$ số truy cập phải xuống bộ nhớ chính. Ví dụ này cho thấy lợi ích của
+việc đặt thêm L2 giữa L1 và bộ nhớ chính.
+
+\section{Cache hit và cache miss}
+\label{ch2:hit-miss}
+
+\subsection{Quá trình tra cứu}
+
+Khi nhận một địa chỉ, cache kiểm tra khối chứa địa chỉ đó có đang được lưu hay
+không. Mỗi dòng cache có một bit hợp lệ \textit{valid} và một nhãn \textit{tag} cho
+biết dòng đang chứa khối nào. Truy cập là \textbf{hit} khi có một dòng thỏa mãn đồng
+thời hai điều kiện: valid bằng 1 và tag trùng với tag của địa chỉ. Ngược lại, truy
+cập là \textbf{miss}. Bit valid là cần thiết vì sau khi khởi động, vùng lưu tag có
+thể chứa giá trị bất kỳ. Nếu chỉ so sánh tag, cache có thể nhận nhầm một dòng chưa
+được nạp là hit.
+
+Hình~\ref{ch2:luu-do} tóm tắt hai trường hợp. Khi hit, cache phục vụ yêu cầu ngay.
+Khi miss, cache chọn một dòng để chứa khối mới, lấy khối từ tầng dưới, nạp vào dòng
+đã chọn rồi mới hoàn thành yêu cầu. Nếu dòng được chọn đang chứa một khối khác, khối đó
+bị thay thế và được gọi là \textbf{khối nạn nhân} (\textit{victim}).
+
+\begin{figure}[!tb]
+  \centering
+  \begin{tikzpicture}[
+      box/.style={draw,rounded corners,align=center,font=\small,
+                  minimum width=4.4cm,minimum height=0.9cm},
+      arr/.style={-{Stealth},thick}]
+    \node[box,fill=gray!10] (req) at (0,0) {Nhận địa chỉ cần truy cập};
+    \node[box,fill=blue!15] (chk) at (0,-1.7) {Có dòng valid $=1$\\và tag trùng khớp?};
+    \node[box,fill=green!12] (hit) at (-3.6,-3.7) {\textbf{Hit}\\Đọc hoặc ghi trong cache};
+    \node[box,fill=red!10] (miss) at (3.6,-3.7) {\textbf{Miss}\\Chọn dòng để chứa khối mới};
+    \node[box,fill=gray!10] (fetch) at (3.6,-5.3) {Ghi trả khối nạn nhân nếu cần,\\lấy khối từ tầng dưới};
+    \node[box,fill=gray!10] (inst) at (3.6,-6.9) {Nạp khối vào cache};
+    \node[box,fill=gray!10] (done) at (-3.6,-6.9) {Hoàn thành yêu cầu};
+    \draw[arr] (req) -- (chk);
+    \draw[arr] (chk.west) -| node[pos=0.25,above,font=\small] {Có} (hit.north);
+    \draw[arr] (chk.east) -| node[pos=0.25,above,font=\small] {Không} (miss.north);
+    \draw[arr] (miss) -- (fetch);
+    \draw[arr] (fetch) -- (inst);
+    \draw[arr] (inst) -- (done);
+    \draw[arr] (hit) -- (done);
+  \end{tikzpicture}
+  \caption{Xử lý một truy cập khi cache hit và cache miss}
+  \label{ch2:luu-do}
+\end{figure}
+
+Hình~\ref{ch2:luu-do} mô tả trường hợp phải lấy khối từ tầng dưới. Không phải miss nào cũng cần bước này.
+Mục~\ref{ch2:write-miss} sẽ nêu một ngoại lệ ở L2, khi dữ liệu ghi xuống đã là một
+khối đầy đủ.
+
+\subsection{Ba loại cache miss}
+
+Mô hình 3C chia cache miss thành ba loại theo nguyên nhân, như trong
+Bảng~\ref{ch2:3c}.
+
+\begin{table}[!tb]
+  \centering
+  \caption{Phân loại cache miss theo mô hình 3C}
+  \label{ch2:3c}
+  \begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    \textbf{Loại miss} & \textbf{Nguyên nhân} & \textbf{Cách giảm} \\
+    \midrule
+    Bắt buộc (\textit{compulsory})
+      & Khối được truy cập lần đầu nên chưa từng có trong cache.
+      & Tăng kích thước khối để mỗi lần nạp lấy thêm dữ liệu lân cận. \\
+    \addlinespace
+    Dung lượng (\textit{capacity})
+      & Lượng dữ liệu đang dùng lớn hơn sức chứa của cache.
+      & Tăng dung lượng cache. \\
+    \addlinespace
+    Xung đột (\textit{conflict})
+      & Quá nhiều khối cùng ánh xạ vào một tập và thay thế lẫn nhau.
+      & Tăng số way trong mỗi tập. \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Để phân biệt hai loại sau, ta so sánh với một cache kết hợp toàn phần có cùng dung
+lượng và dùng LRU. Nếu cache đó vẫn miss thì đây là miss dung lượng. Nếu cache đó hit
+thì đây là miss xung đột. Chẳng hạn, ba khối A, B, C cùng ánh xạ vào một tập hai way
+của một cache có 16 dòng. Với chuỗi truy cập A, B, C, A, lần truy cập A đầu tiên là
+miss bắt buộc. Lần truy cập A cuối cùng là miss xung đột, vì A đã bị C thay thế dù
+các tập khác vẫn còn chỗ.
+
+\section{Nguyên lý cục bộ}
+\label{ch2:cuc-bo}
+
+Cache có hiệu quả vì chương trình thường không truy cập bộ nhớ ngẫu nhiên. Trong một
+khoảng thời gian ngắn, chương trình chỉ dùng một phần nhỏ của không gian địa chỉ. Tính chất
+này có hai dạng:
+
+\begin{itemize}
+  \item \textbf{Cục bộ thời gian} (\textit{temporal locality}): dữ liệu vừa được dùng
+        có khả năng sớm được dùng lại. Vì thế, cache giữ lại các khối mới truy cập và ưu
+        tiên thay thế khối lâu chưa được dùng.
+  \item \textbf{Cục bộ không gian} (\textit{spatial locality}): dữ liệu nằm gần dữ liệu
+        vừa dùng có khả năng sớm được dùng. Vì thế, mỗi lần miss, cache nạp cả khối
+        thay vì chỉ một byte.
+\end{itemize}
+
+Đoạn mã~\ref{ch2:vong-lap} thể hiện cả hai dạng. Biến \texttt{sum} và \texttt{i} được dùng lại ở
+mọi vòng lặp nên có tính cục bộ thời gian. Các phần tử của mảng \texttt{a} nằm liên
+tiếp trong bộ nhớ nên việc duyệt mảng có tính cục bộ không gian.
+
+\begin{lstlisting}[language=C,float=htbp,caption={Vòng lặp tính tổng một mảng byte},label={ch2:vong-lap}]
+uint8_t a[N];
+for (i = 0; i < N; i++)
+    sum = sum + a[i];
+\end{lstlisting}
+
+Giả sử mảng được căn theo biên khối 4 byte, cache ban đầu rỗng và không có truy cập
+nào khác làm khối của mảng bị thay thế. Khi đọc \texttt{a[0]}, cache miss và nạp cả
+bốn phần tử từ \texttt{a[0]} đến \texttt{a[3]}. Ba lần đọc tiếp theo đều hit. Quá trình này
+lặp lại với từng nhóm bốn phần tử, nên miss rate của các truy cập mảng là khoảng
+25\%. Nếu mỗi lần miss chỉ nạp một byte, mọi phần tử đều gây miss trong lần duyệt
+đầu tiên.
+
+\section{Tổ chức cache và phân tích địa chỉ}
+\label{ch2:to-chuc}
+
+\subsection{Các cách ánh xạ khối}
+
+Cache nhỏ hơn bộ nhớ chính nên cần quy tắc xác định mỗi khối được đặt ở đâu. Cache được chia
+thành các \textbf{tập} (\textit{set}), mỗi tập có một hoặc nhiều \textbf{way}. Mỗi way
+là một vị trí chứa được một khối. Khối có địa chỉ khối $B$ được đưa vào tập
+\begin{equation}
+  \text{Tập} = B \bmod \text{Số tập}.
+  \label{ch2:eq-tap}
+\end{equation}
+
+Tùy số way, ta có ba cách tổ chức. Hình~\ref{ch2:anh-xa} minh họa chúng trên cache có tám
+dòng, trong đó ô tô màu là những vị trí được phép chứa khối 5.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[
+      cell/.style={draw,minimum width=0.6cm,minimum height=0.42cm,inner sep=0pt},
+      every node/.style={font=\small}]
+    \node at (0.6,0.8) {Ánh xạ trực tiếp};
+    \foreach \r in {0,...,7} {
+      \node[cell] at (0.6,-0.42*\r) {};
+      \node[anchor=east] at (0.2,-0.42*\r) {\r};
+    }
+    \node[cell,fill=blue!40] at (0.6,-0.42*5) {};
+    \node at (5.2,0.8) {Kết hợp tập 2-way};
+    \foreach \r in {0,...,3} {
+      \node[cell] at (5.0,-0.7*\r) {};
+      \node[cell] at (5.6,-0.7*\r) {};
+      \node[anchor=east] at (4.6,-0.7*\r) {Tập \r};
+    }
+    \node[cell,fill=blue!40] at (5.0,-0.7) {};
+    \node[cell,fill=blue!40] at (5.6,-0.7) {};
+    \node at (11.1,0.8) {Kết hợp toàn phần};
+    \foreach \c in {0,...,7}
+      \node[cell,fill=blue!40] at (9.0+0.6*\c,0) {};
+  \end{tikzpicture}
+  \caption{Vị trí có thể chứa khối 5 trong cache tám dòng}
+  \label{ch2:anh-xa}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{Ánh xạ trực tiếp} (\textit{direct mapped}): mỗi tập có một way nên mỗi
+        khối chỉ có một vị trí. Phần cứng đơn giản nhưng dễ xảy ra xung đột.
+  \item \textbf{Kết hợp toàn phần} (\textit{fully associative}): cache chỉ có một tập, khối
+        có thể nằm ở bất kỳ dòng nào. Cách này không có miss xung đột nhưng phải so sánh tag
+        với mọi dòng.
+  \item \textbf{Kết hợp tập} (\textit{set associative}): mỗi khối thuộc một tập và có
+        thể nằm ở một trong $N$ way của tập đó. Mỗi lần tra cứu chỉ cần so sánh $N$ tag.
+\end{itemize}
+
+Kết hợp tập là phương án cân bằng giữa hai cách còn lại. Ví dụ, trong cache ánh xạ
+trực tiếp có tám dòng, khối 0 và khối 8 cùng dùng dòng 0 nên thay thế nhau liên tục
+nếu được truy cập xen kẽ. Với cache 2-way có cùng dung lượng, cả hai khối vẫn vào tập 0
+nhưng mỗi khối chiếm một way, nên các lần truy cập sau đều hit. Cả L1 và L2 trong mô
+hình của nhóm đều là cache kết hợp tập 2-way.
+
+\subsection{Tag, index và offset}
+
+Để tra cứu, cache chia địa chỉ byte thành ba trường như
+Hình~\ref{ch2:dia-chi}:
+
+\begin{itemize}
+  \item \textbf{Offset} chọn byte bên trong khối.
+  \item \textbf{Index} chọn tập cần tra cứu.
+  \item \textbf{Tag} phân biệt các khối cùng ánh xạ vào một tập và được lưu cùng dữ liệu.
+\end{itemize}
+
+Với cache có số tập và kích thước khối là lũy thừa của 2, độ rộng của các trường là
+\begin{equation}
+  \begin{aligned}
+    \text{Số bit offset} &= \log_2(\text{Số byte mỗi khối}),\\
+    \text{Số bit index}  &= \log_2(\text{Số tập}),\\
+    \text{Số bit tag}    &= \text{Số bit địa chỉ} - \text{Số bit index} - \text{Số bit offset}.
+  \end{aligned}
+  \label{ch2:eq-bit}
+\end{equation}
+
+Offset nằm ở các bit thấp nhất vì những byte trong cùng một khối có địa chỉ liên tiếp. Index
+nằm ngay trên offset để các khối liên tiếp rơi vào những tập khác nhau, nhờ đó dữ liệu
+tuần tự được trải đều trong cache. Phần tag ghép với index chính là địa chỉ khối.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[
+      f/.style={draw,minimum height=0.85cm,align=center,font=\small},
+      lb/.style={font=\footnotesize}]
+    \node[f,minimum width=3.6cm,fill=blue!30] (t) {Tag\\\texttt{010}};
+    \node[f,minimum width=3.6cm,fill=blue!12,right=0pt of t] (i) {Index\\\texttt{010}};
+    \node[f,minimum width=2.6cm,fill=gray!15,right=0pt of i] (o) {Offset\\\texttt{10}};
+    \node[lb,above=2pt of t] {bit 7--5};
+    \node[lb,above=2pt of i] {bit 4--2};
+    \node[lb,above=2pt of o] {bit 1--0};
+    \node[lb,below=2pt of t] {Tag $=2$};
+    \node[lb,below=2pt of i] {Tập 2};
+    \node[lb,below=2pt of o] {Byte 2};
+  \end{tikzpicture}
+  \caption{Phân tích địa chỉ \texttt{0x4A} với khối 4 byte và cache 8 tập}
+  \label{ch2:dia-chi}
+\end{figure}
+
+\textbf{Ví dụ.} Xét địa chỉ 8 bit, khối 4 byte và cache 8 tập, đúng với cấu hình L1 của
+nhóm. Theo~\eqref{ch2:eq-bit}, offset có 2 bit, index có 3 bit và tag có 3 bit. Địa chỉ
+\texttt{0x4A} bằng 74, viết ở dạng nhị phân là \texttt{01001010}. Tách các bit như
+Hình~\ref{ch2:dia-chi}, ta được tag bằng 2, index bằng 2 và offset bằng 2. Kiểm tra lại bằng
+phép chia, địa chỉ khối là $\lfloor 74/4 \rfloor = 18$, offset là $74 \bmod 4 = 2$, tập
+là $18 \bmod 8 = 2$ và tag là $\lfloor 18/8 \rfloor = 2$.
+
+Ở L2, L1 gửi xuống địa chỉ khối 6 bit nên không còn trường offset. Với 16 tập, L2 dùng
+4 bit index và 2 bit tag. Do hai cấp có số tập khác nhau, hai khối cùng tập ở L1 có
+thể khác tập ở L2. Ví dụ, khối 0 và khối 8 đều vào tập 0 của L1 nhưng lần lượt vào tập
+0 và tập 8 của L2.
+
+\subsection{Tra cứu trong cache 2-way}
+
+Hình~\ref{ch2:tra-cuu} mô tả một lần đọc trong cache kết hợp tập 2-way. Index chọn một tập và
+đưa ra thông tin của cả hai way. Hai bộ so sánh kiểm tra tag của hai way song song theo điều kiện
+\begin{equation}
+  \text{hit}_k = \text{valid}_k \land (\text{tag}_k = \text{tag}_{\text{địa chỉ}}),
+  \qquad k \in \{0,1\}.
+\end{equation}
+Bộ chọn dùng kết quả này để lấy khối từ way hit, sau đó offset chọn byte cần trả về. L2 không
+cần bước chọn byte vì nó trao đổi nguyên khối với L1.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[
+      b/.style={draw,align=center,font=\small,minimum height=0.9cm},
+      arr/.style={-{Stealth},thick}]
+    \node[b,fill=blue!30,minimum width=2.2cm] (tag) at (0,0) {Tag};
+    \node[b,fill=blue!12,minimum width=2.2cm] (idx) at (5,0) {Index};
+    \node[b,fill=gray!15,minimum width=2.2cm] (off) at (11,0) {Offset};
+    \node[b,minimum width=4.4cm] (w0) at (2.6,-2) {Way 0\\valid, dirty, tag, dữ liệu};
+    \node[b,minimum width=4.4cm] (w1) at (7.4,-2) {Way 1\\valid, dirty, tag, dữ liệu};
+    \node[b,fill=blue!12,minimum width=4.4cm] (c0) at (2.6,-4) {So sánh tag, kiểm tra valid};
+    \node[b,fill=blue!12,minimum width=4.4cm] (c1) at (7.4,-4) {So sánh tag, kiểm tra valid};
+    \node[b,fill=gray!10,minimum width=4.4cm] (mux) at (5,-6) {Chọn khối của way hit};
+    \node[b,fill=gray!10,minimum width=2.4cm] (sel) at (11,-6) {Chọn byte};
+    \node[font=\small] (out) at (11,-7.5) {Dữ liệu đọc};
+    \draw[thick] (idx.south) -- (5,-1);
+    \draw[arr] (5,-1) -| (w0.north);
+    \draw[arr] (5,-1) -| (w1.north);
+    \draw[arr] (w0) -- (c0);
+    \draw[arr] (w1) -- (c1);
+    \draw[thick] (tag.south) -- (0,-0.9) -- (-0.6,-0.9) -- (-0.6,-3.1);
+    \draw[arr] (-0.6,-3.1) -- (1.2,-3.1) -- (1.2,-3.55);
+    \draw[arr] (1.2,-3.1) -- (6,-3.1) -- (6,-3.55);
+    \draw[arr] (c0.south) -- (2.6,-5) -- (4.2,-5) -- (4.2,-5.55);
+    \draw[arr] (c1.south) -- (7.4,-5) -- (5.8,-5) -- (5.8,-5.55);
+    \draw[arr] (mux) -- node[above,font=\small] {Khối} (sel);
+    \draw[arr] (off) -- (sel);
+    \draw[arr] (sel) -- (out);
+  \end{tikzpicture}
+  \caption{Đọc dữ liệu trong cache kết hợp tập 2-way}
+  \label{ch2:tra-cuu}
+\end{figure}
+
+\section{Chính sách ghi}
+\label{ch2:ghi}
+
+\subsection{Ghi khi hit và dirty bit}
+
+Khi bộ xử lý ghi vào một khối đang có trong cache, bản sao trong cache trở nên khác với
+dữ liệu ở tầng dưới. Có hai cách xử lý:
+
+\begin{itemize}
+  \item \textbf{Ghi xuyên} (\textit{write-through}): mỗi lần ghi đều cập nhật cả cache và
+        tầng dưới. Tầng dưới luôn có dữ liệu mới, nhưng lưu lượng ghi lớn và thường cần
+        bộ đệm ghi để bộ xử lý không phải chờ.
+  \item \textbf{Ghi trả} (\textit{write-back}): chỉ cập nhật cache. Tầng dưới được cập
+        nhật sau, thường là khi khối bị thay thế. Nhiều lần ghi vào cùng một khối có thể được gộp
+        thành một lần ghi xuống tầng dưới.
+\end{itemize}
+
+Ví dụ, nếu bộ xử lý ghi lần lượt bốn byte của một khối đang có trong cache, ghi xuyên
+tạo ra bốn lần ghi xuống tầng dưới, còn ghi trả chỉ cần một lần khi khối bị thay
+thế. Đổi lại, trong khoảng thời gian trước lần ghi trả đó, tầng dưới vẫn giữ giá trị cũ.
+
+Cache ghi trả cần biết khối nào đã bị sửa. Mỗi dòng cache vì vậy có thêm một
+\textbf{dirty bit}:
+
+\begin{itemize}
+  \item Dirty bằng 0: khối không có thay đổi cần ghi trả xuống tầng dưới. Khi bị thay thế,
+        khối có thể bị bỏ ngay.
+  \item Dirty bằng 1: khối có dữ liệu mới hơn tầng ngay dưới. Khối phải
+        được ghi trả trước khi bị thay thế, nếu không dữ liệu mới sẽ mất.
+\end{itemize}
+
+\subsection{Ghi khi miss}
+\label{ch2:write-miss}
+
+Khi khối cần ghi không có trong cache, cũng có hai lựa chọn. Với \textbf{cấp phát khi
+ghi} (\textit{write-allocate}), cache dành một dòng cho khối rồi ghi vào dòng đó. Với
+\textbf{không cấp phát khi ghi} (\textit{no-write-allocate}), dữ liệu được ghi thẳng xuống tầng
+dưới và cache không thay đổi. Ghi trả thường đi cùng cấp phát khi ghi, vì các lần ghi sau vào
+cùng khối sẽ hit và được gộp lại. Ghi xuyên thường đi cùng không cấp phát khi ghi.
+
+Mô hình của nhóm dùng ghi trả và cấp phát khi ghi ở cả hai cấp cache, nhưng cách xử lý
+write miss của L1 và L2 khác nhau do kích thước dữ liệu ghi:
+
+\begin{itemize}
+  \item \textbf{Tại L1}, bộ xử lý chỉ ghi một byte trong khối 4 byte. L1 phải đọc khối từ
+        L2 trước rồi mới thay byte cần ghi. Nếu bỏ qua bước đọc, ba byte còn lại không có giá trị đúng
+        và lần ghi trả sau đó sẽ làm hỏng dữ liệu ở tầng dưới.
+  \item \textbf{Tại L2}, yêu cầu ghi luôn là một khối đầy đủ do L1 ghi trả. L2 đã có đủ bốn
+        byte nên chỉ cần cấp phát dòng, lưu khối và đặt dirty bằng 1, không cần đọc bộ nhớ chính.
+\end{itemize}
+
+Tổng hợp lại, khi xảy ra miss, L1 thực hiện các bước sau:
+
+\begin{enumerate}
+  \item Chọn way để chứa khối mới.
+  \item Nếu way đó chứa khối hợp lệ có dirty bằng 1, ghi trả khối xuống L2.
+  \item Đọc khối cần truy cập từ L2.
+  \item Nạp khối vào way đã chọn và đặt valid bằng 1. Với yêu cầu đọc, dirty được đặt bằng 0.
+        Với yêu cầu ghi, byte mới được chèn vào khối và dirty được đặt bằng 1.
+  \item Cập nhật bit LRU của tập và trả kết quả cho bộ xử lý.
+\end{enumerate}
+
+\section{Thuật toán thay thế khối}
+\label{ch2:thay-the}
+
+\subsection{Các chính sách thường gặp}
+
+Khi miss, cache ưu tiên dùng way còn trống, tức way có valid bằng 0, vì không làm mất khối
+nào. Khi mọi way trong tập đều có dữ liệu, cache phải chọn một khối để thay thế.
+Bảng~\ref{ch2:chinh-sach} so sánh bốn chính sách với tập có $N$ way.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Một số chính sách thay thế khối}
+  \label{ch2:chinh-sach}
+  \begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}Xl@{}}
+    \toprule
+    \textbf{Chính sách} & \textbf{Khối bị thay thế} & \textbf{Số bit mỗi tập} \\
+    \midrule
+    Ngẫu nhiên & Khối ở một way bất kỳ. & 0, chưa tính bộ sinh số \\
+    FIFO       & Khối được nạp vào sớm nhất. & $\lceil \log_2 N \rceil$ \\
+    LRU        & Khối lâu nhất chưa được dùng. & Ít nhất $\lceil \log_2 (N!) \rceil$ \\
+    Tree-PLRU  & Khối được chọn gần đúng theo LRU bằng cây nhị phân. & $N-1$ \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+LRU (\textit{Least Recently Used}) tận dụng trực tiếp tính cục bộ thời gian. Tuy nhiên, để biết chính
+xác khối nào lâu nhất chưa được dùng, cache phải lưu thứ tự truy cập của mọi way. Có
+$N!$ thứ tự khác nhau, nên với $N=8$ cần ít nhất $\lceil \log_2 40320 \rceil = 16$ bit cho
+mỗi tập. Mạch cập nhật thứ tự này cũng phức tạp dần khi số way tăng.
+
+\subsection{Tree Pseudo-LRU}
+
+Tree-PLRU giảm chi phí bằng cách chỉ lưu $N-1$ bit, với $N$ là lũy thừa của 2. Các bit
+này là nút của một cây nhị phân có lá là các way. Trong Hình~\ref{ch2:plru}, bit bằng 0 chỉ
+sang trái và bit bằng 1 chỉ sang phải. Thuật toán gồm hai thao tác:
+
+\begin{itemize}
+  \item \textbf{Chọn khối bị thay thế:} đi từ gốc xuống lá theo hướng các bit đang chỉ.
+  \item \textbf{Cập nhật sau mỗi truy cập:} đổi các bit trên đường từ gốc đến way vừa
+        dùng để chúng chỉ sang nhánh còn lại.
+\end{itemize}
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[
+      every node/.style={font=\small},
+      bit/.style={draw,circle,fill=blue!15,minimum size=0.9cm,inner sep=0pt},
+      way/.style={draw,fill=gray!10,minimum width=1.4cm,minimum height=0.7cm}]
+    \node[bit] (b0) at (0,0) {$b_0$};
+    \node[bit] (b1) at (-2.2,-1.3) {$b_1$};
+    \node[bit] (b2) at (2.2,-1.3) {$b_2$};
+    \node[way] (w0) at (-3.3,-2.8) {Way 0};
+    \node[way] (w1) at (-1.1,-2.8) {Way 1};
+    \node[way] (w2) at (1.1,-2.8) {Way 2};
+    \node[way] (w3) at (3.3,-2.8) {Way 3};
+    \draw (b0) -- node[above left] {0} (b1);
+    \draw (b0) -- node[above right] {1} (b2);
+    \draw (b1) -- node[left] {0} (w0);
+    \draw (b1) -- node[right] {1} (w1);
+    \draw (b2) -- node[left] {0} (w2);
+    \draw (b2) -- node[right] {1} (w3);
+  \end{tikzpicture}
+  \caption{Cây Tree-PLRU cho một tập 4-way}
+  \label{ch2:plru}
+\end{figure}
+
+Tree-PLRU chỉ gần đúng với LRU vì cây không lưu thứ tự đầy đủ. Ví dụ, tập 4-way
+được truy cập theo thứ tự Way 0, 1, 2, 3, rồi lại Way 0. Khi đó $b_0=1$, $b_1=1$ và
+$b_2=0$, nên Tree-PLRU chọn Way 2. Trong khi đó, way lâu nhất chưa được dùng là Way 1.
+
+\subsection{Trường hợp 2-way trong đề tài}
+
+Với hai way, cây chỉ còn một nút, tức một bit cho mỗi tập. Hai way cũng chỉ có $2!=2$ thứ
+tự truy cập nên một bit là đủ để lưu chính xác. Vì vậy, trong trường hợp này Pseudo-LRU
+\textbf{trùng hoàn toàn} với LRU. Mô hình của nhóm quy ước bit LRU là số hiệu của way sẽ bị
+thay thế tiếp theo. Sau khi dùng Way 0, bit này được đặt bằng 1. Sau khi dùng Way 1, bit này
+được đặt bằng 0.
+
+Bảng~\ref{ch2:vi-du-lru} theo dõi một tập ban đầu rỗng với chuỗi truy cập A, B, A, C, B, trong
+đó ba khối cùng ánh xạ vào tập này.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Hoạt động của bit LRU trên một tập 2-way}
+  \label{ch2:vi-du-lru}
+  \begin{tabular}{cccccl}
+    \toprule
+    \textbf{Truy cập} & \textbf{Kết quả} & \textbf{Way 0} & \textbf{Way 1}
+      & \textbf{LRU sau} & \textbf{Giải thích} \\
+    \midrule
+    A & Miss & A & --         & 1 & Way 0 trống, nạp A \\
+    B & Miss & A & B          & 0 & Way 1 trống, nạp B \\
+    A & Hit  & A & B          & 1 & Vừa dùng Way 0 \\
+    C & Miss & A & \textbf{C} & 0 & LRU bằng 1, thay B \\
+    B & Miss & \textbf{B} & C & 1 & LRU bằng 0, thay A \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Khi C được nạp, A được giữ lại vì vừa được dùng ở bước trước. Đây là cách LRU tận dụng
+tính cục bộ thời gian. Bước cuối cho thấy giới hạn của cache 2-way: khi ba khối
+trong cùng một tập được dùng luân phiên, miss xung đột vẫn xảy ra.
